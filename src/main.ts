@@ -696,6 +696,13 @@ function renderPad() {
   const pad = document.getElementById('pad'); if (!pad || !play) return;
   const ps = play.padState();
   const q = (s: string) => pad.querySelector<HTMLElement>(s);
+  // Short screens: the radio sits right under the job box, however long the step text is.
+  const obj = document.getElementById('obj'), wk = document.getElementById('walkie');
+  if (obj && wk) {
+    const short = innerHeight <= 540 && !wk.classList.contains('open');
+    const z = parseFloat(getComputedStyle(wk).zoom || '1') || 1;
+    wk.style.top = short ? `${(obj.getBoundingClientRect().bottom + 6) / z}px` : '';
+  }
   q('[data-tap="spare"]')?.classList.toggle('off', !(play.g.fakesLeft[play.you.floor] > 0));
   const use = q('[data-tap="use"]');
   if (use) { const label = ps.use === 'talk' ? 'Talk' : ps.use === 'keypad' ? 'Keypad' : 'Use'; if (use.textContent !== label) use.textContent = label; use.classList.toggle('ready', !!ps.use); }

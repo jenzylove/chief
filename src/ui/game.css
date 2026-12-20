@@ -288,7 +288,7 @@ html.touch .dialog.live { transform: translate(-50%, 0); }
   .pad .padm button { width: 46px; height: 46px; }
   .pad button.sm { width: 50px; height: 50px; font-size: 11px; }
   .pad button.use { width: 72px; height: 72px; font-size: 19px; }
-  html.touch .walkie { bottom: 150px; }
+  html.touch .walkie:not(.open) { bottom: auto; top: 120px; left: 14px; right: auto; }
 }
 
 @media (orientation: portrait) {

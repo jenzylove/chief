@@ -71,7 +71,7 @@ npx vercel dev    # game plus the model API
 
 Everything here was written during the buildathon, on Dec 20 2026 (first commit 00:18 UTC). The commit history shows each step, and `docs/BUILD_LOG.md` tells the story.
 
-**AI assistance:** this was built with AI coding agents. Claude Code wrote most of the code under my direction. OpenCode running through Fireworks Nexus wrote the sound module. I designed the game, wrote the PRD and made every call on how it plays.
+**AI use:** I used AI for coding assistance (Claude Code, and OpenCode through Fireworks Nexus). The game idea, the design and how it plays are mine.
 
 ## Credits
 
