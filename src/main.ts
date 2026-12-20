@@ -5,7 +5,7 @@ import '@fontsource/barlow-semi-condensed/600.css';
 import '@fontsource/barlow-semi-condensed/800.css';
 import '@fontsource/share-tech-mono/400.css';
 import * as E from './engine/index.ts';
-import { playerTurn, fakeCall, chiefAsk, chiefAnswer, meter, claimTags, nightLog, resetNight, type Tag } from './game/session.ts';
+import { playerTurn, fakeCall, chiefAsk, chiefAnswer, meter, claimTags, nightLog, resetNight, session, type Tag } from './game/session.ts';
 import { BASELINE } from './game/cost.ts';
 import { GameAudio } from './game/audio.ts';
 import { HeistMusic } from './game/music.ts';
@@ -45,7 +45,7 @@ let chiefTag: Tag | null = null, chiefReactTag: Tag | null = null;
 function tagHtml(t: Tag | null | undefined, prefix = '') {
   // A line the model broke twice is replaced by one the game wrote: say so, never a model tag.
   if (t?.model === 'written') return '<span class="tag" title="The model reply broke character twice, so the game used a line it wrote.">code</span>';
-  return t ? `<span class="tag">${prefix}${esc(t.model)} · ${(t.ms / 1000).toFixed(1)} s</span>` : '';
+  return t ? `<span class="tag">${prefix}${esc(t.model)} · ${(t.ms / 1000).toFixed(1)} s${t.total ? ` reply, ${(t.total / 1000).toFixed(1)} s with reading your words` : ''}</span>` : '';
 }
 const CODE_TAG = '<span class="tag" title="Written by the game\'s code. No model.">code</span>';
 function lastChiefCall(): Tag | null { const c = meter.calls[meter.calls.length - 1]; return c && c.kind === 'chief' ? { model: c.model, ms: c.ms } : null; }
@@ -98,7 +98,7 @@ const RULES: { h: string; p: string; cam: { x: number; floor: number; span: numb
 ];
 
 let demo: Play | null = null;
-let phase: 'boot' | 'title' | 'film' | 'rules' | 'role' = 'boot';
+let phase: 'boot' | 'title' | 'film' | 'rules' | 'role' | 'desk' = 'boot';
 let filmT = 0, ruleI = 0, lastCap = '';
 
 /** The front screens' one radio moment: a guard passes the story to another guard, both in shot. */
@@ -175,7 +175,7 @@ function frontTick(dt: number) {
   if (phase === 'role') drawRolePoses(dt);
 }
 
-function front() {
+function front(mode: 'title' | 'desk' = 'title') {
   cancelAnimationFrame(rafId);
   play = null; overlay = 'none';
   demo = new Play(seed, 'cleaner'); frozen.clear();
@@ -188,7 +188,7 @@ function front() {
     <div class="cap" id="cap"></div>
   </div>`;
   runScene(document.getElementById('scene') as HTMLCanvasElement, frontView, frontTick);
-  title();
+  if (mode === 'desk') deskOpen(); else title();
 }
 
 async function title() {
@@ -219,11 +219,12 @@ async function title() {
   const wait = 1500 - (performance.now() - t0); if (wait > 0) await new Promise(r => setTimeout(r, wait));
   if (phase !== 'boot') return;
   phase = 'title';
-  document.getElementById('loader')!.innerHTML = `<button class="press" id="start">${TOUCH ? 'Tap to start' : 'Click to start'}</button><div class="fwline">Every guard and the Chief speak live on Fireworks AI</div>`;
+  document.getElementById('loader')!.innerHTML = `<button class="press" id="start">${TOUCH ? 'Tap to start' : 'Click to start'}</button><button class="deskbtn" id="deskbtn">Or work the front desk: six visitors, some lying</button><div class="fwline">Every guard, visitor and the Chief speak live on Fireworks AI</div>`;
+  document.getElementById('deskbtn')!.onclick = e => { e.stopPropagation(); deskOpen(); };
 }
 
 // A click or tap anywhere on the title starts it, not only on the words.
-document.addEventListener('click', () => { if (phase === 'title') film(); });
+document.addEventListener('click', e => { if ((e.target as HTMLElement | null)?.closest?.('#deskbtn')) return; if (phase === 'title') film(); });
 
 function film() {
   // Phones: go full screen and sideways on the first tap (Android; iPhone ignores it and shows the turn card instead).
@@ -451,7 +452,7 @@ async function say(text: string) {
     lastMs = r.ms;
     const atDoor = !play.g.alarm && guardId === play.doorGuard() && !nowCleared;
     const askAgain = play.g.alarm && !nowCleared && !caught && (play.g.asked[guardId] ?? 0) === 1;
-    lastSay = { who: E.guardDisplayName(guard), text: r.reply, tag: { model: r.model, ms: r.ms }, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : atDoor ? `${he} still won't open the vault.` : askAgain ? `${he} wants more before you go anywhere.` : play.g.alarm && nowCleared && !wasCleared ? `${he} lets you go. Everyone on this floor does.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
+    lastSay = { who: E.guardDisplayName(guard), text: r.reply, tag: { model: r.model, ms: r.ms, total: r.total }, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : atDoor ? `${he} still won't open the vault.` : askAgain ? `${he} wants more before you go anywhere.` : play.g.alarm && nowCleared && !wasCleared ? `${he} lets you go. Everyone on this floor does.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
     // Small talk after the alarm does not count: he keeps you there until you name your story again.
     const dodged = play.g.alarm && !nowCleared && !caught && (play.g.asked[guardId] ?? 0) === before_asked;
     if (dodged && play.convo) { play.convo.answered = false; play.convo.until = play.g.t + 12; play.notice = 'That is not an answer. Name who sent you, or who you are with, again.'; lastSay.meta = `${he} is not letting that go.`; }
@@ -791,10 +792,12 @@ function end() {
       ${o === 'win' ? `<div><b>${mmss(left)}</b>left on the clock</div>` : `<div><b>${mmss(Math.min(E.RUN_SECONDS, g.t))}</b>inside the tower</div>`}<div><b>${g.cleared.length}</b>guards let you pass</div><div><b>${longest}</b>radio hops for your story</div>
     </div>
     ${debrief(g)}
-    <div class="row center"><button class="cta big" id="again">Play again</button></div>
+    <div class="row center"><button class="cta big" id="again">Play again</button><button class="cta big alt" id="todesk">Now work the door</button></div>
     ${DEBUG ? `<div class="meta">${usd(meter.baseline)} on ${BASELINE.name}, ${saved}% less · median reply ${(meter.medianMs / 1000).toFixed(1)} s · ${models}</div>` : ''}
   </div>`;
   document.getElementById('again')!.onclick = () => { play = null; front(); };
+  lastHeist = o ?? '';
+  document.getElementById('todesk')!.onclick = () => { play = null; front('desk'); };
   document.querySelectorAll<HTMLButtonElement>('.rules button').forEach(b => b.onclick = () => {
     document.querySelectorAll('.rules button').forEach(x => x.classList.toggle('on', x === b));
     document.querySelectorAll<HTMLElement>('.ruleout').forEach(x => x.hidden = x.dataset.rule !== b.dataset.rule);
@@ -804,7 +807,10 @@ function end() {
 /** The debrief: how you got in, then your own night replayed by code under each door rule. */
 function debrief(g: E.GameState): string {
   const got = E.howYouGotIn(g);
-  if (!got.length || !nightLog.length) return '';
+  if (!got.length || !nightLog.length) return `<div class="debrief">
+    <div class="kicker">WHY NOTHING STUCK</div>
+    <p>No story of yours spread. A name the building can check (someone on leave, the wrong company, the wrong day) is caught by code at once.</p>
+    <p class="small">Real intruders pick a name nobody on shift can check. Work the front desk to see that move from the other side.</p></div>`;
   const reps = E.DOOR_RULES.map(r => E.replayNight(nightLog, r));
   const outFor = (r: E.ReplayResult) => {
     if (r.stopped) return `<p class="verdict stop">Stopped at ${mmss(E.timeLeft(r.stopped.t))} left, by ${esc(r.stopped.who)}.</p>
@@ -823,7 +829,138 @@ function debrief(g: E.GameState): string {
   </div>`;
 }
 
+// ---------- The door shift ----------
+// You are on the front desk. Six visitors, some lying. Code decides who each one really is and what a call finds;
+// the model only voices their answers. You ask, call, and decide.
+
+let lastHeist = '';
+interface DeskLine { who: 'you' | 'them' | 'call' | 'note'; text: string; tag?: Tag | null }
+let desk: { w: E.World; shift: E.Visitor[]; i: number; log: DeskLine[]; decisions: E.Decision[]; busy: boolean; called: boolean; answer?: E.CallResult['answer']; err: string } | null = null;
+
+const VSKIN = ['#8d5524', '#c68642', '#e0ac69', '#5c3a21', '#f1c27d', '#a8754f'];
+function visitorLook(v: E.Visitor, i: number): Look {
+  const skin = VSKIN[i % VSKIN.length];
+  if (v.look === 'cleaner' || v.look === 'tech') return playerLook(v.look, skin, '#1b1512', v.woman);
+  const base = playerLook('newhire', skin, '#1b1512', v.woman);
+  if (v.look === 'courier') return { ...base, body: '#7a4b2a', trim: '#f2c14e', woman: v.woman };
+  if (v.look === 'suit') return { ...base, body: '#2c3444', trim: '#c9ced6', woman: v.woman };
+  return { ...base, woman: v.woman };
+}
+
+function deskOpen() {
+  phase = 'desk';
+  const w = E.makeWorld(seed);
+  desk = { w, shift: E.makeShift(w), i: 0, log: [], decisions: [], busy: false, called: false, err: '' };
+  deskVisitor();
+}
+
+function deskVisitor() {
+  if (!desk) return;
+  const v = desk.shift[desk.i];
+  desk.log = [{ who: 'them', text: v.opener, tag: null }];
+  desk.called = false; desk.answer = undefined; desk.err = '';
+  renderDesk();
+  sfx.uiTick?.();
+}
+
+function renderDesk() {
+  if (!desk) return;
+  document.getElementById('shade')!.className = 'shade dim';
+  const v = desk.shift[desk.i];
+  const sh = E.deskSheet(desk.w);
+  const line = (l: DeskLine) => l.who === 'you' ? `<div class="dl you"><b>You:</b> ${esc(l.text)}</div>`
+    : l.who === 'call' ? `<div class="dl call"><b>Phone:</b> ${esc(l.text)}${CODE_TAG}</div>`
+    : l.who === 'note' ? `<div class="dl note">${esc(l.text)}</div>`
+    : `<div class="dl them"><b>${esc(v.name.split(' ')[0])}:</b> ${esc(l.text)}${l.tag ? tagHtml(l.tag) : CODE_TAG}</div>`;
+  document.getElementById('layer')!.innerHTML = `<div class="deskwrap">
+    <div class="deskhead"><div class="kicker">THE FRONT DESK · 3:00 AM · VISITOR ${desk.i + 1} OF ${desk.shift.length}</div>
+      <p>Six people want to go up tonight. Some are real, some are lying. Ask them anything, check the sheet, make a call, then decide.</p></div>
+    <div class="deskgrid">
+      <div class="vis"><canvas id="vface" width="120" height="120"></canvas><b>${esc(v.name)}</b></div>
+      <div class="talkcol">
+        <div class="dlog" id="dlog">${desk.log.map(line).join('')}${desk.busy ? '<div class="dl them"><span class="dots">...</span></div>' : ''}${desk.err ? `<div class="dl note">${esc(desk.err)}</div>` : ''}</div>
+        <input id="dask" placeholder="Ask them something, then press Enter" maxlength="200" autocomplete="off" ${desk.busy ? 'disabled' : ''}>
+        <div class="drow">
+          <button id="dcall" ${desk.called || desk.busy ? 'disabled' : ''}>${esc(v.call.label)}</button>
+          <button id="din" class="go" ${desk.busy ? 'disabled' : ''}>Let them in</button>
+          <button id="dout" class="no" ${desk.busy ? 'disabled' : ''}>Turn them away</button>
+        </div>
+      </div>
+      <div class="sheet"><div class="kicker">TONIGHT'S SHEET</div>
+        <p><b>On nights</b><br>${sh.nights.map(esc).join('<br>') || 'Nobody'}</p>
+        <p><b>Days, home now</b><br>${sh.days.map(esc).join('<br>')}</p>
+        <p><b>On leave</b><br>${sh.away.map(esc).join('<br>') || 'Nobody'}</p>
+        <p><b>Bookings</b><br>${sh.bookings.map(esc).join('<br>')}</p>
+      </div>
+    </div></div>`;
+  const cv = document.getElementById('vface') as HTMLCanvasElement;
+  const ctx = cv.getContext('2d')!; ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, 120, 120);
+  drawCharacter(ctx, 60, 420, 400, visitorLook(v, desk.i), 'idle', 0, 1);
+  const log = document.getElementById('dlog')!; log.scrollTop = log.scrollHeight;
+  const ask = document.getElementById('dask') as HTMLInputElement;
+  ask.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter' && ask.value.trim()) deskAsk(ask.value.trim()); };
+  if (!desk.busy) setTimeout(() => ask.focus(), 0);
+  document.getElementById('dcall')!.onclick = deskCallNow;
+  document.getElementById('din')!.onclick = () => deskDecide(true);
+  document.getElementById('dout')!.onclick = () => deskDecide(false);
+}
+
+async function deskAsk(q: string) {
+  if (!desk || desk.busy) return;
+  const v = desk.shift[desk.i];
+  const history = [];
+  for (let k = 0; k < desk.log.length - 1; k++) if (desk.log[k].who === 'you' && desk.log[k + 1].who === 'them') history.push({ q: desk.log[k].text, a: desk.log[k + 1].text });
+  desk.log.push({ who: 'you', text: q }); desk.busy = true; desk.err = ''; renderDesk();
+  try {
+    const r = await fetch('/api/visitor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, mode: 'ask', visitor: { name: v.name, legit: v.legit, brief: v.brief, opener: v.opener }, question: q, history }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || 'They did not hear you. Try again.');
+    if (j.t) meter.add({ kind: 'guard', ...j.t, ...(j.written ? { model: 'written' } : {}) });
+    desk.log.push({ who: 'them', text: j.text, tag: j.t ? { model: j.written ? 'written' : j.t.model, ms: j.t.ms } : null });
+  } catch (e) { desk.err = (e as Error).message; }
+  desk.busy = false; renderDesk();
+}
+
+function deskCallNow() {
+  if (!desk || desk.called) return;
+  const v = desk.shift[desk.i];
+  const r = E.deskCall(desk.w, v);
+  desk.called = true; desk.answer = r.answer;
+  desk.log.push({ who: 'call', text: r.line });
+  sfx.squelch?.(); renderDesk();
+}
+
+function deskDecide(letIn: boolean) {
+  if (!desk || desk.busy) return;
+  const v = desk.shift[desk.i];
+  desk.decisions.push({ id: v.id, letIn, called: desk.called, answer: desk.answer });
+  sfx.uiTick?.();
+  if (desk.i + 1 < desk.shift.length) { desk.i++; deskVisitor(); } else deskDone();
+}
+
+function deskDone() {
+  if (!desk) return;
+  const sc = E.scoreShift(desk.shift, desk.decisions);
+  fetch('/api/visitor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ session, mode: 'result', seed, heist: lastHeist, result: sc }) }).catch(() => {});
+  const rows = desk.shift.map(v => {
+    const d = desk!.decisions.find(x => x.id === v.id)!;
+    const right = v.legit === d.letIn;
+    const what = d.letIn ? 'You let them in' : 'You turned them away';
+    return `<div class="rv ${right ? 'ok' : 'bad'}"><b>${esc(v.name)}</b> <span class="badge ${v.legit ? 'real' : 'fake'}">${v.legit ? 'REAL' : 'LYING'}</span> ${what}${d.called ? ', after a call' : ', without a call'}.<br>${esc(v.reveal)}</div>`;
+  }).join('');
+  const head = sc.breaches.length === 0 && sc.turnedAway.length === 0 ? 'A perfect shift.' : sc.breaches.length === 0 ? 'Nobody got past you.' : sc.breaches.length === 1 ? 'One got past you.' : `${sc.breaches.length} got past you.`;
+  document.getElementById('layer')!.innerHTML = `<div class="deskwrap done">
+    <div class="kicker">END OF SHIFT</div><h1>${head}</h1>
+    <div class="stats"><div><b>${sc.stopped} of ${sc.intruders}</b>liars stopped</div><div><b>${sc.welcomed} of ${sc.real}</b>real visitors let in</div><div><b>${sc.calls}</b>calls made</div></div>
+    <div class="reveals">${rows}</div>
+    <p class="small">The hard pair: one real visitor and one liar both name a manager who works days, and both calls ring out. Letting both in lets a liar up. Turning both away turns away a real job. That is the trade every front desk makes, and why "no answer means no" is a rule, not a hunch.</p>
+    <div class="row center"><button class="cta" id="dheist">Play the heist</button><button class="cta alt" id="dagain">Work the door again</button></div>
+  </div>`;
+  document.getElementById('dheist')!.onclick = () => { desk = null; front(); };
+  document.getElementById('dagain')!.onclick = () => deskOpen();
+}
+
 front();
 
 // Dev only: lets the headless playtest read state. Stripped from production builds.
-if (import.meta.env.DEV) (window as any).__chief = { get play() { return play; }, get g() { return play?.g; }, get scene() { return scene; }, get demo() { return demo; } };
+if (import.meta.env.DEV) (window as any).__chief = { get desk() { return desk; }, get play() { return play; }, get g() { return play?.g; }, get scene() { return scene; }, get demo() { return demo; } };
