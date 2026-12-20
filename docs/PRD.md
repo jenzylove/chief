@@ -24,11 +24,15 @@ Pitch rule: always lead with the radio and the Chief. Never lead with "talk your
 ## 4. The six v2 changes
 
 ### A. Routing you can see: guards "get sharp"
-- Guard turns call Nexus with model `auto`. The served model is read from the `x-firerouter-served-model` response header.
-- If Nexus escalates a guard turn to the closed model, that guard gets sharp: eyes glow, his badge flips to the closed model logo, and his next lines push harder (follow up questions, asks for proof).
+Changed after spike S1 (docs/spikes/nexus-routing.md): Nexus Auto on this account sends nearly every turn to one fast model and never escalated, so the escalation is our own router, in code, shown on screen.
+- Code scores every guard turn for difficulty: number of claims, uncheckable claims, references to other guards or the radio, injection attempts.
+- Easy turns: deepseek-v4p1-flash-1214-ultrafast, reasoning off, about 0.7 s.
+- Hard turns: the guard gets sharp (eyes glow, badge flips, harder follow ups) and the turn goes to kimi-k3p1-pro-ultrafast with reasoning, about 1.2 s.
+- The Chief always uses the strongest model available.
+- Nexus Auto (`model: "auto"`) runs claim extraction, so the Nexus dashboards show real Auto routing.
+- Every line on screen shows the served model from the `x-firerouter-served-model` header and its latency.
 - Player rule to learn: simple lies keep guards sleepy, clever lies wake brains.
-- The Chief always calls the strong model by name, so he is the top of the ladder.
-- Gate: spike S1 (section 9) must prove Auto escalates on harder turns and the header is readable. If Auto never escalates on our prompts, fallback: code scores claim complexity (number of claims, unverifiable claims, references to other guards) and code picks open vs strong model per turn, shown the same way. The README says which one shipped.
+- Category: open weight only, unless a closed provider key is added for the Chief.
 
 ### B. The radio is the main tool
 - Talking is rare and high stakes: usually one or two typed lines per run. Everything else is taps (3 quick lines per cover), props, eavesdropping and fake calls.
@@ -108,5 +112,5 @@ Daily seed: personalities, roster, vacations, vault code moment, rumor routes. D
 - API key exposure: all model calls go through our server; the key never reaches the browser. Rate limit per session.
 
 ## 9. Spikes before the build
-S1 (30 min): Nexus Auto escalation. Send 20 guard turns, easy to very hard, with model `auto`. Log the served model header and latency. Decide A (real escalation) or the code fallback.
-S2 (15 min): Fireworks open model latency and JSON claim extraction reliability on 20 lines.
+S1 (done, see docs/spikes/nexus-routing.md): Nexus Auto escalation. Send 20 guard turns, easy to very hard, with model `auto`. Log the served model header and latency. Decide A (real escalation) or the code fallback.
+S2 (done): Fireworks open model latency and JSON claim extraction reliability on 20 lines.
