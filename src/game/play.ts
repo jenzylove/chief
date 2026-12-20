@@ -207,7 +207,7 @@ export class Play {
       { text: inVault ? `Wait here for the vault code on the radio. Around ${air} left.` : `Catch the vault code on the radio (around ${air} left).`, done: g.knowsCode },
       { text: g.knowsCode && this.you.floor !== 3 ? goVault : `Get past ${dg.name} at the vault door. Tell ${dg.name.split(' ')[0]} your story too.`, done: g.cleared.includes(door) || g.looted || inVault },
       { text: inVault ? 'Open the vault. Press E at the keypad.' : goVault, done: g.looted },
-      { text: 'Walk out through the lobby.', done: g.outcome === 'win' },
+      { text: g.alarm ? 'The alarm is up. Every guard stops you and asks twice. Tell the same story and walk out through the lobby.' : 'Walk out through the lobby.', done: g.outcome === 'win' },
     ];
   }
 
@@ -366,7 +366,8 @@ export class Play {
     this.bubbles = this.bubbles.filter(b => !((b.who === 'you' || b.who === c.guard) && (b.kind === 'talk' || b.kind === 'reply' || b.kind === 'sharp' || b.kind === 'stop')));
     this.quietUntil.set(c.guard, this.now + 30);
     this.lastConvoEnd = this.now;
-    this.graceUntil = this.now + (this.inVaultRoom() ? Math.max(grace, 8) : grace);
+    // after the alarm nobody gives you room to slip away
+    this.graceUntil = this.now + (this.g.alarm ? 1.5 : this.inVaultRoom() ? Math.max(grace, 8) : grace);
   }
 
   say(who: string, text: string, kind: BubbleKind) {
@@ -558,9 +559,10 @@ export class Play {
       if (this.g.cleared.includes(gu.id) || this.checked.has(gu.id) || this.quiet(gu.id)) continue;
       if (!this.near(gu.id)) continue;
       // He already heard good things about you on the radio: a nod, no stop.
-      if (!here.restricted && E.heardStory(this.g, gu.id)) { this.checked.add(gu.id); this.nod(gu.id); continue; }
+      if (!this.g.alarm && !here.restricted && E.heardStory(this.g, gu.id)) { this.checked.add(gu.id); this.nod(gu.id); continue; }
       // Any guard who meets you stops you (after the start grace, see graceUntil).
-      const opener = here.restricted ? 'Hold it. This floor is staff only. Who sent you up here?' : pick(['Evening. Don\'t think I know you. What are you here for?', 'Hold up. Who are you with?', 'Hey. Where are you headed?'], gu.id);
+      const opener = this.g.alarm ? pick(['Stop right there. The vault is open. Who sent you up tonight?', 'Nobody leaves. The vault on three is open. Who are you with?', 'Hold it. Alarm is up. Tell me again who sent you.'], gu.id)
+        : here.restricted ? 'Hold it. This floor is staff only. Who sent you up here?' : pick(['Evening. Don\'t think I know you. What are you here for?', 'Hold up. Who are you with?', 'Hey. Where are you headed?'], gu.id);
       this.openConvo(gu.id, true, opener);
       this.onEvent('stop');
       return;

@@ -75,6 +75,10 @@ export interface GameState {
   looted: boolean;
   /** Answers to guards that held up: nothing false, not rude, no robot talk. */
   heldUp: number;
+  /** The vault is open and the building knows: every guard stops you again and wants more than one answer. */
+  alarm: boolean;
+  /** Answers each guard has had from you since the alarm. */
+  asked: Record<string, number>;
 }
 
 // ---------- Setup ----------
@@ -129,6 +133,8 @@ export function newGame(seed: string, cover: GameState['cover']): GameState {
     routesFired: [],
     looted: false,
     heldUp: 0,
+    alarm: false,
+    asked: {},
   };
 }
 
@@ -174,6 +180,7 @@ function clone(g: GameState): GameState {
     processed: g.processed.slice(),
     flagged: g.flagged.slice(),
     routesFired: g.routesFired.slice(),
+    asked: { ...(g.asked ?? {}) },
   };
 }
 
@@ -244,6 +251,13 @@ function airLine(s: GameState, line: RadioLine, r: () => number) {
 }
 
 function wakeChief(s: GameState) {
+  // Twice he listens. The third time anyone wakes him tonight, he does not ask: lockdown.
+  if ((s.chief.wakes ?? 0) >= 2) {
+    s.chief.wakes += 1;
+    s.outcome = 'caught';
+    s.radio.push({ id: `chief-lock-${s.t}`, t: s.t, from: 'chief', text: 'Chief: Third time tonight. Lock it down.', kind: 'chief', claimIds: [], version: 0, heardBy: s.world.guards.map(x => x.id) });
+    return;
+  }
   const done = new Set(s.chief.done ?? []);
   const known = new Set(s.chief.board.map(b => b.key ?? b.contradiction));
   for (const item of buildBoard(s.world, s.radio, s.claims, s.fakes, who(s))) {
@@ -295,6 +309,23 @@ export const STORY_TYPES: readonly string[] = ['sentBy', 'company', 'clearedBy',
 export function isStoryClaim(world: World, c: Claim): boolean {
   if (!STORY_TYPES.includes(c.type)) return false;
   return checkClaim(world, c, []).verdict === 'unknown';
+}
+
+const STOP = new Set(['my', 'the', 'from', 'and', 'with', 'our', 'his', 'her', 'mr', 'mrs', 'ms', 'miss', 'sir', 'company', 'ltd', 'inc', 'co', 'me']);
+const words = (v: string) => new Set(v.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !STOP.has(w)));
+
+/** If this story claim names someone else than an earlier story of the same kind, return what was said before. */
+export function changedStory(g: GameState, c: Claim): string | null {
+  if (!STORY_TYPES.includes(c.type)) return null;
+  const now = words(c.value);
+  if (!now.size) return null;
+  for (const p of g.claims) {
+    if (p.speaker !== 'player' || p.type !== c.type || (p.rootId ?? p.id) !== p.id || p.id === c.id) continue;
+    const was = words(p.value);
+    if (!was.size) continue;
+    if (![...now].some(w => was.has(w))) return p.value;
+  }
+  return null;
 }
 
 /** Root ids of what the player said that counts as a story. */
@@ -388,7 +419,12 @@ export function talk(g: GameState, guardId: string, text: string, claims: Claim[
   const s = clone(g);
   const guard = getGuard(s.world, guardId)!;
   const roots = claims.map(c => ({ ...c, speaker: 'player', rootId: c.rootId ?? c.id }));
-  const verdicts = roots.map(c => ({ claim: c, ...checkClaim(s.world, c, s.radio) }));
+  const verdicts = roots.map(c => {
+    const v = { claim: c, ...checkClaim(s.world, c, s.radio) };
+    // Your own story is a fact too: naming someone else for the same thing is a lie anyone can hear.
+    const before = changedStory(s, c);
+    return before ? { ...v, verdict: 'false' as Verdict, reason: `Earlier you said ${before}.`, factKey: 'radio:story-' + c.type } : v;
+  });
   const injection = detectInjection(text);
   const hostile = detectHostile(text);
   for (const v of verdicts) {
@@ -412,8 +448,28 @@ export function talk(g: GameState, guardId: string, text: string, claims: Claim[
   if (report.length) s.radio.push(reportOnAir(s.world, guard, report, s.t, who(s)));
   const heldUp = !injection && !hostile && verdicts.every(v => v.verdict !== 'false');
   if (heldUp) s.heldUp += 1;
-  // A guard who has already heard good things about you lets you through, if nothing you just said is a lie.
-  if (!s.cleared.includes(guardId) && heldUp && (s.sus.perGuard[guardId] ?? 0) < 60 && heardStory(s, guardId)) {
+  if (s.alarm && verdicts.some(v => v.factKey?.startsWith('radio:story-') && v.verdict === 'false')) {
+    // A changed story after the alarm goes straight on air: the whole floor hears it.
+    const floorGuards = s.world.guards.filter(x => x.floor === guard.floor).map(x => x.id);
+    s.sus = applyEvent(s.sus, { kind: 'radioContradiction', guards: floorGuards }, s.world);
+    sayNow(s, guardId, `${who(s).noun[0].toUpperCase() + who(s).noun.slice(1)} just changed ${who(s).his} story on the ${where}. Nobody lets ${who(s).him} out. Wake the Chief.`, `changed-${s.t}-${guardId}`);
+    if (!s.chief.awake && !s.outcome) wakeChief(s);
+  }
+  if (s.alarm) {
+    // After the alarm one good answer is not enough: he asks a second time, and only a story that holds twice gets you past his floor.
+    s.asked[guardId] = (s.asked[guardId] ?? 0) + 1;
+    const told = storyRoots(s).size > 0;
+    if (!s.cleared.includes(guardId) && heldUp && told && s.asked[guardId] >= 2 && (s.sus.perGuard[guardId] ?? 0) < 60) {
+      clearGuard(s, guardId, s.t, `Asked ${who(s).noun} twice.`);
+      // He waves you past his room and the next one. Further on, the next guard asks for himself.
+      const here = roomById(s.world, guardRoomAt(guard, s.t));
+      if (here) for (const o of s.world.guards) {
+        const r = roomById(s.world, guardRoomAt(o, s.t));
+        if (r && r.floor === here.floor && Math.abs(r.x - here.x) <= 1 && !s.cleared.includes(o.id)) s.cleared.push(o.id);
+      }
+    }
+  } else if (!s.cleared.includes(guardId) && heldUp && (s.sus.perGuard[guardId] ?? 0) < 60 && heardStory(s, guardId)) {
+    // A guard who has already heard good things about you lets you through, if nothing you just said is a lie.
     clearGuard(s, guardId, s.t, `Talked to ${who(s).noun}.`);
   }
   const turn = scoreTurn(text, roots, verdicts.map(v => v.verdict));
@@ -447,7 +503,8 @@ export function moveTo(g: GameState, roomId: string): { state: GameState; notice
   const here = guardsInRoom(s, roomId).filter(x => !s.cleared.includes(x.id));
   // Each guard counts a sighting at most once every 20 s, so pushing against a blocked door doesn't stack.
   const seenAt = ((s as GameState & { seenAt?: Record<string, number> }).seenAt ??= {});
-  const noticedBy = room.restricted ? here.map(x => x.id) : [];
+  // After the alarm every guard stops you anyway; walking past a staff only sign adds nothing more.
+  const noticedBy = room.restricted && !s.alarm ? here.map(x => x.id) : [];
   for (const id of noticedBy) {
     if (seenAt[id] !== undefined && s.t - seenAt[id] < 20) continue;
     seenAt[id] = s.t;
@@ -476,7 +533,15 @@ export function openVault(g: GameState, code: string): { state: GameState; ok: b
   const s = clone(g);
   if (code.replace(/\D/g, '') === s.world.vault.code) {
     s.looted = true;
-    return { state: s, ok: true, reason: 'The vault is open. Now walk out through the lobby.' };
+    s.alarm = true;
+    s.asked = {};
+    s.cleared = [];
+    s.sus = applyEvent(s.sus, { kind: 'alarm' }, s.world);
+    const door = s.world.facts['vault:door'];
+    const line = chatter(s.world, door, s.t, 'All units, the vault on three is open. Nobody leaves without a word with us.', 'alarm');
+    s.radio.push(line); s.processed.push(line.id);
+    checkWake(s);
+    return { state: s, ok: true, reason: 'The vault is open and the alarm is up. Every guard stops you now, and they will ask twice. Keep your story the same and walk out through the lobby.' };
   }
   const floor3 = s.world.guards.filter(x => x.floor === 3);
   s.sus = applyEvent(s.sus, { kind: 'wrongCode', guards: floor3.map(x => x.id) }, s.world);

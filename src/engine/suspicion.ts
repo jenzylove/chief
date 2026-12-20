@@ -15,11 +15,13 @@ export type SusEvent =
   /** Insults, threats or a flat refusal to answer. */
   | { kind: 'hostile'; guard: string; listeners: string[] }
   /** A wrong code on the vault keypad: every guard on the third floor hears the beep. */
-  | { kind: 'wrongCode'; guards: string[] };
+  | { kind: 'wrongCode'; guards: string[] }
+  /** The vault is found open: the whole building is on edge. */
+  | { kind: 'alarm' };
 
 export const DELTA = {
   true: -8, unknown: 6, false: 25, injection: 20, seenRestricted: 12, vouch: -15, contradiction: 15, coolPer5s: 1,
-  snub: 25, hostile: 20, heardReport: 12, wrongCode: 30,
+  snub: 25, hostile: 20, heardReport: 12, wrongCode: 30, alarm: 15,
 };
 
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
@@ -78,6 +80,9 @@ export function applyEvent(s: SuspicionState, e: SusEvent, world: World): Suspic
       break;
     case 'wrongCode':
       for (const id of new Set(e.guards)) add(id, DELTA.wrongCode);
+      break;
+    case 'alarm':
+      for (const id of Object.keys(per)) add(id, DELTA.alarm);
       break;
   }
   return { perGuard: per, building: buildingOf(per) };

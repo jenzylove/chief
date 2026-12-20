@@ -435,8 +435,11 @@ async function say(text: string) {
     const wasCleared = before.includes(guardId), nowCleared = play.g.cleared.includes(guardId);
     const caught = r.verdicts.some(v => v.verdict === 'false');
     lastMs = r.ms;
-    const atDoor = guardId === play.doorGuard() && !nowCleared;
-    lastSay = { who: E.guardDisplayName(guard), text: r.reply, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : atDoor ? `${he} still won't open the vault.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
+    const atDoor = !play.g.alarm && guardId === play.doorGuard() && !nowCleared;
+    const askAgain = play.g.alarm && !nowCleared && !caught && (play.g.asked[guardId] ?? 0) === 1;
+    lastSay = { who: E.guardDisplayName(guard), text: r.reply, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : atDoor ? `${he} still won't open the vault.` : askAgain ? `${he} wants more before you go anywhere.` : play.g.alarm && nowCleared && !wasCleared ? `${he} lets you go. Everyone on this floor does.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
+    if (askAgain && play.convo) { play.convo.answered = false; play.convo.until = play.g.t + 12; play.notice = 'The alarm is up. Answer again, and keep your story the same.'; }
+    if (play.g.alarm && caught && play.convo) { play.convo.answered = false; play.convo.until = play.g.t + 12; play.notice = 'That is not what you told them before. The whole floor heard it.'; }
     if (atDoor && !caught) play.notice = `${guard.name} wants a story first. Say who sent you, who vouched for you, or which company you are with.`;
     if (play.g.chief.awake) wakeUp();
   } catch (e) {
@@ -508,7 +511,7 @@ function pressKey(k: string) {
   else if (k === 'OK') {
     const r = E.openVault(play.g, keypad);
     play.g = r.state; play.notice = r.reason; keypad = '';
-    if (r.ok) { music.sting('vault'); overlay = 'none'; renderAll(); return; }
+    if (r.ok) { music.sting('vault'); sfx.alarm?.(); play.checked.clear(); play.quietUntil.clear(); play.graceUntil = play.now + 4; overlay = 'none'; renderAll(); return; }
     sfx.alarm?.(); music.sting('stop');
     if (play.g.chief.awake) { overlay = 'none'; wakeUp(); return; }
     renderOverlay();
@@ -642,7 +645,7 @@ function renderOverlay() {
   } else if (overlay === 'chief') {
     const item = E.currentQuestion(g);
     ov.innerHTML = `<div class="overlay red"><div class="panel chiefpanel">
-      <div class="chiefhead"><canvas id="chiefface" width="110" height="110"></canvas><div><h2>THE CHIEF IS AWAKE</h2><div class="meta">Two wrong answers and the building locks down. Get through his questions and he goes back to sleep.</div></div><div class="misses">${'●'.repeat(g.chief.misses)}${'○'.repeat(E.CHIEF_MISSES_TO_LOCKDOWN - g.chief.misses)}</div></div>
+      <div class="chiefhead"><canvas id="chiefface" width="110" height="110"></canvas><div><h2>THE CHIEF IS AWAKE</h2><div class="meta">He only believes what the building can check: your name, who booked you, what was said on the radio. Two wrong answers and the building locks down. ${g.chief.wakes >= 2 ? 'Wake him a third time and he locks it down without a word.' : ''}</div></div><div class="misses">${'●'.repeat(g.chief.misses)}${'○'.repeat(E.CHIEF_MISSES_TO_LOCKDOWN - g.chief.misses)}</div></div>
       
       ${chiefReact ? `<div class="react">${esc(chiefReact)}</div>` : ''}
       <div class="say"><b>Chief:</b> ${chiefBusy ? '<span class="dots">...</span>' : esc(chiefText || item?.contradiction)}</div>

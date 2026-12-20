@@ -11,6 +11,7 @@ export const BANNED =
 const FALLBACK: Record<string, string[]> = {
   true: ['Right. Go on, then.', 'Fair enough. Mind how you go.', 'Yeah, alright. Carry on.'],
   unknown: ['Huh. Alright, if you say so.', 'Sounds about right. Go on, but I am watching.', 'Fine. Don\'t make me regret it.'],
+  alarm: ['Which one exactly? Where are they right now?', 'A name. A real one. Where do I find them?'],
   door: ['Maybe so, but this door stays shut. Who sent you up here?', 'Not good enough. Nobody told me about you. Who are you with?'],
   false: ['No. That is not true and you know it.', 'Nice try. That is wrong.', 'Stop right there. That is not how it is.'],
   none: ['Uh huh. Go on.', 'Right. Keep moving.', 'Long night. Go on.'],
@@ -52,6 +53,8 @@ export async function POST(req: Request): Promise<Response> {
     `Someone you do not know is standing in front of you and just spoke to you.`,
     `How to react: ${tone}`,
     b.cleared ? 'You have heard good things about them, so you let them pass.' : '',
+    b.alarm && !b.cleared && !b.hostile && verdict !== 'false' ? 'The vault was just found open and the alarm is up. You are on edge and you do not let them go yet. Ask ONE pointed follow up question about the person or company they named: which one exactly, where they are right now, or how they know them.' : '',
+    b.alarm && b.cleared ? 'The vault is open, but their story held up twice. Let them go, still grumpy.' : '',
     b.door && !b.cleared && !b.hostile ? 'You stand on the vault door. You are NOT letting them in yet. Say so plainly, and ask who sent them or who they are with.' : '',
     sharp && verdict !== 'false' && !b.hostile ? 'Their story is a bit much. Ask one short, pointed question about what they just said.' : '',
     'Rules for your reply:',
@@ -81,7 +84,7 @@ export async function POST(req: Request): Promise<Response> {
       text = cleanOrNull(r.text);
     }
     if (!text) {
-      const pool = FALLBACK[b.hostile ? 'hostile' : b.door && !b.cleared && verdict !== 'false' ? 'door' : verdict] ?? FALLBACK.none;
+      const pool = FALLBACK[b.hostile ? 'hostile' : b.alarm && !b.cleared && verdict !== 'false' ? 'alarm' : b.door && !b.cleared && verdict !== 'false' ? 'door' : verdict] ?? FALLBACK.none;
       text = pool[Math.floor(Math.random() * pool.length)];
     }
     return json({ text: clip(text, 200), t: r.t, tier: sharp ? 'sharp' : 'easy' });
