@@ -10,3 +10,4 @@ export * from './radio.ts';
 export * from './chief.ts';
 export * from './game.ts';
 export * from './policy.ts';
+export * from './desk.ts';
