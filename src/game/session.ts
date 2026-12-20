@@ -6,6 +6,10 @@ import { CostMeter } from './cost.ts';
 export const session = Math.random().toString(36).slice(2);
 export const meter = new CostMeter();
 
+/** The model that read each claim off your words, and how long it took. Keyed by claim id. */
+export interface Tag { model: string; ms: number }
+export const claimTags = new Map<string, Tag>();
+
 async function post(path: string, body: unknown): Promise<any> {
   let r: Response;
   try {
@@ -26,7 +30,11 @@ let claimSeq = 0;
 async function extract(g: E.GameState, line: string, speaker: string): Promise<E.Claim[]> {
   const ex = await post('/api/extract', { line, names: knownNames(g.world) });
   if (ex.t) meter.add({ kind: 'extract', ...ex.t });
-  return (ex.claims ?? []).map((c: any) => ({ id: `c${++claimSeq}`, type: c.type, subject: String(c.subject ?? ''), value: String(c.value ?? ''), raw: line, speaker }));
+  return (ex.claims ?? []).map((c: any) => {
+    const id = `c${++claimSeq}`;
+    if (ex.t?.model) claimTags.set(id, { model: ex.t.model, ms: ex.t.ms });
+    return { id, type: c.type, subject: String(c.subject ?? ''), value: String(c.value ?? ''), raw: line, speaker };
+  });
 }
 
 export interface TurnResult {

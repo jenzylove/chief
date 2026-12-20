@@ -5,7 +5,7 @@ import '@fontsource/barlow-semi-condensed/600.css';
 import '@fontsource/barlow-semi-condensed/800.css';
 import '@fontsource/share-tech-mono/400.css';
 import * as E from './engine/index.ts';
-import { playerTurn, fakeCall, chiefAsk, chiefAnswer, meter } from './game/session.ts';
+import { playerTurn, fakeCall, chiefAsk, chiefAnswer, meter, claimTags, type Tag } from './game/session.ts';
 import { BASELINE } from './game/cost.ts';
 import { GameAudio } from './game/audio.ts';
 import { HeistMusic } from './game/music.ts';
@@ -33,12 +33,20 @@ let play: Play | null = null;
 let scene: Scene | null = null;
 let rafId = 0;
 let lastMs = 0;
-let lastSay: { who: string; text: string; meta: string } | null = null;
+let lastSay: { who: string; text: string; meta: string; tag?: Tag } | null = null;
 let err = '';
 let tab: 'radio' | 'map' = 'radio';
 let overlay: 'none' | 'keypad' | 'fake' | 'chief' | 'end' = 'none';
 let keypad = '';
 let chiefText = '', chiefReact = '', chiefBusy = false, chiefDeadline = 0;
+let chiefTag: Tag | null = null, chiefReactTag: Tag | null = null;
+
+/** A faint note under a line: the model that wrote it (or read your words) and how long it took. */
+function tagHtml(t: Tag | null | undefined, prefix = '') {
+  return t ? `<span class="tag">${prefix}${esc(t.model)} · ${(t.ms / 1000).toFixed(1)} s</span>` : '';
+}
+const CODE_TAG = '<span class="tag" title="Written by the game\'s code. No model.">code</span>';
+function lastChiefCall(): Tag | null { const c = meter.calls[meter.calls.length - 1]; return c && c.kind === 'chief' ? { model: c.model, ms: c.ms } : null; }
 let overview = false;
 let chosen: Cover = 'cleaner';
 let lastHud = '';
@@ -309,7 +317,7 @@ function frontKey(e: KeyboardEvent) {
 function start(cover: Cover) {
   cancelAnimationFrame(rafId);
   meter.calls.length = 0;
-  lastSay = null; err = ''; overlay = 'none'; keypad = ''; chiefText = ''; chiefReact = ''; lastHud = ''; portraitFor = '-';
+  lastSay = null; err = ''; overlay = 'none'; keypad = ''; chiefText = ''; chiefReact = ''; chiefTag = null; chiefReactTag = null; lastHud = ''; portraitFor = '-';
   play = new Play(seed, cover);
   play.touch = TOUCH;
   play.onEvent = (kind) => {
@@ -404,6 +412,8 @@ function frameTick(dt: number) {
   // the vault card only makes sense while you stand in the vault
   const intro = document.getElementById('intro');
   if (intro?.classList.contains('vaultcard') && intro.classList.contains('on') && !play.inVaultRoom()) intro.classList.remove('on');
+  // a card over the scene hides the guard you are talking to
+  if (play.convo && intro?.classList.contains('on')) intro.classList.remove('on');
   music.setTension(Math.min(1, play.g.sus.building / 70 + (play.g.chief.awake ? 1 : 0)));
   sideAcc += dt;
   if (play.g.radio.length !== before) { sfx.squelch?.(); renderSide(); }
@@ -437,7 +447,7 @@ async function say(text: string) {
     lastMs = r.ms;
     const atDoor = !play.g.alarm && guardId === play.doorGuard() && !nowCleared;
     const askAgain = play.g.alarm && !nowCleared && !caught && (play.g.asked[guardId] ?? 0) === 1;
-    lastSay = { who: E.guardDisplayName(guard), text: r.reply, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : atDoor ? `${he} still won't open the vault.` : askAgain ? `${he} wants more before you go anywhere.` : play.g.alarm && nowCleared && !wasCleared ? `${he} lets you go. Everyone on this floor does.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
+    lastSay = { who: E.guardDisplayName(guard), text: r.reply, tag: { model: r.model, ms: r.ms }, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : atDoor ? `${he} still won't open the vault.` : askAgain ? `${he} wants more before you go anywhere.` : play.g.alarm && nowCleared && !wasCleared ? `${he} lets you go. Everyone on this floor does.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
     if (askAgain && play.convo) { play.convo.answered = false; play.convo.until = play.g.t + 12; play.notice = 'The alarm is up. Answer again, and keep your story the same.'; }
     if (play.g.alarm && caught && play.convo) { play.convo.answered = false; play.convo.until = play.g.t + 12; play.notice = 'That is not what you told them before. The whole floor heard it.'; }
     if (atDoor && !caught) play.notice = `${guard.name} wants a story first. Say who sent you, who vouched for you, or which company you are with.`;
@@ -472,8 +482,8 @@ async function wakeUp() {
 async function nextQuestion() {
   if (!play) return;
   chiefBusy = true; chiefDeadline = 0; renderOverlay();
-  try { const prev = chiefText; chiefText = ''; chiefText = await chiefAsk(play.g, prev); play.say('chief', chiefText, 'chief'); }
-  catch { const q = E.currentQuestion(play.g); chiefText = q?.factKey?.startsWith('cover:') ? 'Who sent you up here tonight?' : q ? `${q.contradiction} Explain that.` : 'Who sent you up here tonight?'; }
+  try { const prev = chiefText; chiefText = ''; chiefTag = null; chiefText = await chiefAsk(play.g, prev); chiefTag = lastChiefCall(); play.say('chief', chiefText, 'chief'); }
+  catch { chiefTag = null; const q = E.currentQuestion(play.g); chiefText = q?.factKey?.startsWith('cover:') ? 'Who sent you up here tonight?' : q ? `${q.contradiction} Explain that.` : 'Who sent you up here tonight?'; }
   chiefBusy = false; chiefDeadline = Date.now() + 30000; renderOverlay();
 }
 
@@ -483,7 +493,7 @@ async function answer(text: string) {
   try {
     const r = await chiefAnswer(play.g, text);
     play.g = r.state;
-    chiefReact = r.text;
+    chiefReact = r.text; chiefReactTag = lastChiefCall();
     music.sting(r.pass ? 'code' : 'stop');
     chiefBusy = false;
     if (r.lockdown || play.g.outcome) return end();
@@ -553,8 +563,11 @@ function radioPanel() {
     return g.radio.slice(-60).reverse().map(l => {
       const cls = l.kind === 'fake' ? 'fake' : l.kind === 'chief' ? 'chief' : l.kind === 'code' ? 'code' : l.kind === 'relay' ? 'relay' : '';
       const bad = g.flagged.includes(l.id) ? ' bad' : '';
-      const mut = l.change ? ` <span class="mut" title="${esc(l.change)}">changed</span>` : '';
-      return `<div class="line ${cls}${bad}">${esc(l.text)}${mut}</div>`;
+      const change = E.shownChange(g.radio, l);
+      const mut = change ? ` <span class="mut" title="${esc(change)}">changed</span>` : '';
+      // Lines that carry your words were read by a model; everything else on air is written by code.
+      const read = (l.kind === 'fake' || (l.kind === 'relay' && l.version === 0)) ? claimTags.get(l.claimIds[0] ?? '') : undefined;
+      return `<div class="line ${cls}${bad}">${esc(l.text)}${mut}${read ? tagHtml(read, 'read by ') : CODE_TAG}</div>`;
     }).join('') || '<div class="line">Static. Nobody is talking yet.</div>';
   }
   const roots = g.claims.filter(c => c.speaker === 'player' && !c.parentId);
@@ -562,7 +575,7 @@ function radioPanel() {
   const seenChain = new Set<string>();
   const chains = roots.map(c => E.lieChain(g.radio, c.id)).filter(ch => ch.length && !seenChain.has(ch[0].lineId) && !!seenChain.add(ch[0].lineId));
   if (!chains.length) return '<div class="line">Nothing you said is on the radio yet. Tell a guard something nobody can check.</div>';
-  return chains.map(ch => `<div class="chain"><b>“${esc(ch[0].raw)}”</b>${ch.map(h => `<div class="hop ${g.flagged.includes(h.lineId) ? 'bad' : ''}">${esc(h.unit)}: ${esc(E.radioBody(h.text))}${h.change ? ` <i>${esc(h.change)}</i>` : ''}</div>`).join('')}</div>`).join('');
+  return chains.map(ch => `<div class="chain"><b>“${esc(ch[0].raw)}”</b>${ch.map(h => `<div class="hop ${g.flagged.includes(h.lineId) ? 'bad' : ''}">${esc(h.unit)}: ${esc(E.radioBody(h.text))}${(() => { const ln = g.radio.find(x => x.id === h.lineId); const ch = ln ? E.shownChange(g.radio, ln) : h.change; return ch ? ` <i>${esc(ch)}</i>` : ''; })()}</div>`).join('')}</div>`).join('');
 }
 
 function renderSide() {
@@ -585,7 +598,7 @@ function renderTalk() {
   const who = document.getElementById('who')!, line = document.getElementById('sayline')!, meta = document.getElementById('meta')!;
   if (gu) {
     who.innerHTML = `${esc(gu.name)} <span class="trait">night security</span>`;
-    line.innerHTML = play.busy ? '<span class="dots">...</span>' : lastSay && lastSay.who === E.guardDisplayName(gu) ? esc(lastSay.text) : esc(c!.opener || `${gu.name} is waiting for you to speak.`);
+    line.innerHTML = play.busy ? '<span class="dots">...</span>' : lastSay && lastSay.who === E.guardDisplayName(gu) ? esc(lastSay.text) + tagHtml(lastSay.tag) : c!.opener ? esc(c!.opener) + CODE_TAG : esc(`${gu.name} is waiting for you to speak.`);
     meta.textContent = !play.busy && lastSay && lastSay.who === E.guardDisplayName(gu) ? lastSay.meta : '';
   } else {
     who.textContent = 'Nobody';
@@ -647,8 +660,8 @@ function renderOverlay() {
     ov.innerHTML = `<div class="overlay red"><div class="panel chiefpanel">
       <div class="chiefhead"><canvas id="chiefface" width="110" height="110"></canvas><div><h2>THE CHIEF IS AWAKE</h2><div class="meta">He only believes what the building can check: your name, who booked you, what was said on the radio. Two wrong answers and the building locks down. ${g.chief.wakes >= 2 ? 'Wake him a third time and he locks it down without a word.' : ''}</div></div><div class="misses">${'●'.repeat(g.chief.misses)}${'○'.repeat(E.CHIEF_MISSES_TO_LOCKDOWN - g.chief.misses)}</div></div>
       
-      ${chiefReact ? `<div class="react">${esc(chiefReact)}</div>` : ''}
-      <div class="say"><b>Chief:</b> ${chiefBusy ? '<span class="dots">...</span>' : esc(chiefText || item?.contradiction)}</div>
+      ${chiefReact ? `<div class="react">${esc(chiefReact)}${tagHtml(chiefReactTag)}</div>` : ''}
+      <div class="say"><b>Chief:</b> ${chiefBusy ? '<span class="dots">...</span>' : `${esc(chiefText || item?.contradiction)}${chiefText ? tagHtml(chiefTag) : CODE_TAG}`}</div>
       <div class="row"><input id="ans" autocomplete="off" placeholder="Your answer" ${chiefBusy ? 'disabled' : ''}><button id="ansgo" ${chiefBusy ? 'disabled' : ''}>Answer</button><span id="chief-clock" class="clock">${chiefDeadline ? Math.max(0, Math.ceil((chiefDeadline - Date.now()) / 1000)) + ' s' : ''}</span></div>
     </div></div>`;
     const fc = (document.getElementById('chiefface') as HTMLCanvasElement).getContext('2d')!;

@@ -257,4 +257,9 @@ describe('no dashes in model text', () => {
     expect(cleanOrNull('Show me some ID.')).toBe(null);
     expect(cleanOrNull('"Long night, huh — go on then."')).toBe('Long night, huh, go on then.');
   });
+  it('a guard who lets you through never ends on a question', () => {
+    expect(cleanOrNull("Marcus sent you up? Who's expecting you up there?", true)).toBe(null);
+    expect(cleanOrNull("Go on up. Don't make me regret it.", true)).toBe("Go on up. Don't make me regret it.");
+    expect(cleanOrNull("Who's expecting you up there?")).toBe("Who's expecting you up there?");
+  });
 });

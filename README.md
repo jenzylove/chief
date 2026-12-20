@@ -12,7 +12,7 @@ Fireworks Ultra-fast Buildathon. Indie track, Open + closed category.
 
 ## Three things you can check in five minutes
 
-1. **Code decides what is true, the model only talks.** Every line you type is parsed into claims, and the engine checks each claim against tonight's roster, shifts and radio. The model never decides if you lied, who trusts you, or whether you win. Proof: `src/engine/claims.ts`, `src/engine/game.ts`, and 215 tests (`npm test`).
+1. **Code decides what is true, the model only talks.** Every line you type is parsed into claims, and the engine checks each claim against tonight's roster, shifts and radio. The model never decides if you lied, who trusts you, or whether you win. Proof: `src/engine/claims.ts`, `src/engine/game.ts`, and 219 tests (`npm test`).
 2. **Live guard replies come back in under a second.** Guards speak through Fireworks on `deepseek-v4p1-flash-1214-ultrafast`. Measured live on Dec 20: 0.4 to 0.9 s a line, $0.0001 to $0.0009 a line.
 3. **Your lie spreads and changes on the radio.** Tell one guard who sent you. He reports it on air, the next guard repeats it in his own words, and the story drifts hop by hop. Open the "Your story" tab in game to watch the chain.
 
@@ -41,7 +41,7 @@ Controls: arrows or A/D to walk, W/S on the stairs, E to talk or use the keypad.
 
 The key lives only on the server (`api/_llm.ts`). Every call is capped per session and per network address.
 
-A whole night costs about a tenth of a cent in our runs. Add `?debug` to the URL to see the served model, latency and cost of every line.
+Every guard and Chief line shows, in faint type, the model that served it and how long the reply took. Radio lines that carry your words show the model that read them; lines the game passes on by itself are marked `code`. A whole night costs about a tenth of a cent in my runs. Add `?debug` to the URL to see the running cost against Claude Opus 5.5.
 
 ## What is real and what is not
 
@@ -52,7 +52,7 @@ A whole night costs about a tenth of a cent in our runs. Add `?debug` to the URL
 | The building | Generated from the date, so everyone plays the same tower each day |
 | Lie test (`npm run lies`) | 50 lines plus 15 controls, 0 misses. It feeds claims straight to the checker, so it tests the rules |
 | Parser test (`npm run parse`) | 25 real lines through the live parser: 25 of 25 parsed as the game needs. Results in `docs/parse-test.md` |
-| Nexus Auto | Live. On our account it served the fast DeepSeek model for every parse; we never saw it pick a closed model |
+| Nexus Auto | Live. On my account it served the fast DeepSeek model for every parse; I never saw it pick a closed model |
 
 ## Limits
 
@@ -63,11 +63,15 @@ A whole night costs about a tenth of a cent in our runs. Add `?debug` to the URL
 
 ```bash
 npm install
-npm test          # 215 tests
+npm test          # 219 tests
 npm run lies      # the lie test
 echo FIREWORKS_API_KEY=your_key > .env.local
 npx vercel dev    # game plus the model API
 ```
+
+## Team
+
+Built by Dollar ([jenzylove](https://github.com/jenzylove)).
 
 ## Built during the event
 

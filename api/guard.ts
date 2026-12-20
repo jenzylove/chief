@@ -9,6 +9,7 @@ export const BANNED =
 
 /** Lines used when the model keeps slipping out of character. Picked by code's verdict. */
 const FALLBACK: Record<string, string[]> = {
+  pass: ['Go on up. Don\'t make me regret it.', 'Alright, on you go. Mind the lifts.', 'Fine, go on. Keep your head down.'],
   true: ['Right. Go on, then.', 'Fair enough. Mind how you go.', 'Yeah, alright. Carry on.'],
   unknown: ['Huh. Alright, if you say so.', 'Sounds about right. Go on, but I am watching.', 'Fine. Don\'t make me regret it.'],
   alarm: ['Which one exactly? Where are they right now?', 'A name. A real one. Where do I find them?'],
@@ -22,9 +23,11 @@ export function clean(text: string): string {
   return noDashes(String(text ?? '').replace(/^["“'\s]+|["”'\s]+$/g, '').replace(/\*[^*]*\*/g, '').replace(/\([^)]*\)/g, '').replace(/\s+/g, ' ')).trim();
 }
 
-export function cleanOrNull(text: string): string | null {
+/** A guard who lets you through closes the talk. A question would leave you waiting for nothing. */
+export function cleanOrNull(text: string, letsThrough = false): string | null {
   const t = clean(text);
   if (!t || BANNED.test(t)) return null;
+  if (letsThrough && t.includes('?')) return null;
   return t;
 }
 
@@ -52,11 +55,11 @@ export async function POST(req: Request): Promise<Response> {
     heard.length ? `Recent radio chatter you heard (background only, do not quote names or numbers from it): ${heard.join(' | ')}` : '',
     `Someone you do not know is standing in front of you and just spoke to you.`,
     `How to react: ${tone}`,
-    b.cleared ? 'You have heard good things about them, so you let them pass.' : '',
+    b.cleared ? 'You have heard good things about them, so you let them pass. End the talk with a short line that sends them on their way. Do not ask them anything.' : '',
     b.alarm && !b.cleared && !b.hostile && verdict !== 'false' ? 'The vault was just found open and the alarm is up. You are on edge and you do not let them go yet. Ask ONE pointed follow up question about the person or company they named: which one exactly, where they are right now, or how they know them.' : '',
     b.alarm && b.cleared ? 'The vault is open, but their story held up twice. Let them go, still grumpy.' : '',
     b.door && !b.cleared && !b.hostile ? 'You stand on the vault door. You are NOT letting them in yet. Say so plainly, and ask who sent them or who they are with.' : '',
-    sharp && verdict !== 'false' && !b.hostile ? 'Their story is a bit much. Ask one short, pointed question about what they just said.' : '',
+    sharp && verdict !== 'false' && !b.hostile && !b.cleared ? 'Their story is a bit much. Ask one short, pointed question about what they just said.' : '',
     'Rules for your reply:',
     '1. One or two short sentences, at most 22 words. Plain, everyday spoken words, like a real tired night guard.',
     '2. React in character to what they said. Never explain how you decide anything.',
@@ -76,15 +79,19 @@ export async function POST(req: Request): Promise<Response> {
   });
 
   try {
+    // Code let them through: the line must close the talk, not ask something.
+    const letsThrough = !!b.cleared && !b.hostile && verdict !== 'false';
     let r = await ask();
-    let text = cleanOrNull(r.text);
+    let text = cleanOrNull(r.text, letsThrough);
     if (!text) {
       // One retry with the rule spelled out again, then a plain line in character.
-      r = await ask('\nYour last try broke rule 3, 4 or 5. Say it again, simpler, as a person would.');
-      text = cleanOrNull(r.text);
+      r = await ask(letsThrough
+        ? '\nYou are letting them through. Say one short line that sends them on, with no question in it.'
+        : '\nYour last try broke rule 3, 4 or 5. Say it again, simpler, as a person would.');
+      text = cleanOrNull(r.text, letsThrough);
     }
     if (!text) {
-      const pool = FALLBACK[b.hostile ? 'hostile' : b.alarm && !b.cleared && verdict !== 'false' ? 'alarm' : b.door && !b.cleared && verdict !== 'false' ? 'door' : verdict] ?? FALLBACK.none;
+      const pool = FALLBACK[b.hostile ? 'hostile' : letsThrough ? 'pass' : b.alarm && !b.cleared && verdict !== 'false' ? 'alarm' : b.door && !b.cleared && verdict !== 'false' ? 'door' : verdict] ?? FALLBACK.none;
       text = pool[Math.floor(Math.random() * pool.length)];
     }
     return json({ text: clip(text, 200), t: r.t, tier: sharp ? 'sharp' : 'easy' });

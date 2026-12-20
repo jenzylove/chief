@@ -314,3 +314,7 @@ html.touch .skip span { display: none; }
   #loader .fwline { margin-top: 4px; font-size: 10px; }
   .overlay:has(.keypad) { justify-content: flex-end; padding-right: 4vw; }
 }
+
+/* Which model wrote a line (or read your words) and how long it took. Quiet on purpose. */
+.tag { display: inline-block; margin-left: 8px; font: 10px/1 var(--mono); color: var(--dim); opacity: .55; letter-spacing: .02em; white-space: nowrap; vertical-align: baseline; text-decoration: none; font-style: normal; font-weight: 400; }
+.wscreen .tag { color: inherit; opacity: .45; margin-left: 6px; }

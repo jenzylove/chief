@@ -227,6 +227,17 @@ export function relay(world: World, line: RadioLine, t: number, rng: () => numbe
   ];
 }
 
+/**
+ * The change note players should see on a line: only when its words differ from the line it repeats.
+ * A hop can change a claim's data while the sentence on air reads the same; then nothing is shown.
+ */
+export function shownChange(radio: RadioLine[], line: RadioLine): string | null {
+  if (!line.change) return null;
+  const parent = line.parentId ? radio.find(l => l.id === line.parentId) : undefined;
+  if (!parent?.claims?.length || !line.claims?.length) return line.change;
+  return claimsPhrase(parent.claims, THEY, 'noun') === claimsPhrase(line.claims, THEY, 'noun') ? null : line.change;
+}
+
 /** The chain a claim id belongs to, root first, each hop with its version and what changed. */
 /** `unit` is the speaker's first name, as players see it. */
 export interface ChainHop { lineId: string; claimId: string; t: number; guard: string; unit: string; text: string; raw: string; version: number; change: string | null }

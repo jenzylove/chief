@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { makeWorld, reportOnAir, relay, lieChain, rng, directListeners, MAX_CARRIERS, type RadioLine } from '../src/engine/index.ts';
+import { makeWorld, reportOnAir, relay, lieChain, shownChange, rng, directListeners, MAX_CARRIERS, type RadioLine } from '../src/engine/index.ts';
 import { claim, SEED, SEEDS } from './helpers.ts';
 
 const w = makeWorld(SEED);
@@ -86,5 +86,27 @@ describe('lieChain', () => {
     expect(chainA[0].unit).toBe(g0.name);
     expect(chainA.slice(1).some(h => h.change)).toBe(true);
     expect(lieChain(lines, 'nope')).toEqual([]);
+  });
+});
+
+describe('shownChange', () => {
+  const route = w.rumorRoutes[0];
+  const g0 = w.guards.find(g => g.id === route.path[0])!;
+  const c = claim(route.seedClaimType, route.seedValue, 'speaker', route.seedLine);
+  const lines = runChain(w, reportOnAir(w, g0, [c], 0), 'z');
+  it('keeps the note when the words on air changed', () => {
+    const hop = lines.find(l => l.change && l.parentId)!;
+    const parent = lines.find(l => l.id === hop.parentId)!;
+    const words = (l: RadioLine) => l.text.replace(/^[^:]+:\s*(Heads up\. |Word is |Copy that\. |Passing it on\. |Just heard )?/i, '').toLowerCase();
+    if (words(hop) !== words(parent)) expect(shownChange(lines, hop)).toBe(hop.change);
+  });
+  it('hides the note when a hop reads the same as the line it repeats', () => {
+    const hop = lines.find(l => l.parentId && l.version >= 2)!;
+    const parent = lines.find(l => l.id === hop.parentId)!;
+    const same: RadioLine = { ...hop, id: 'same', claims: parent.claims!.map(x => ({ ...x })), change: 'the "tonight" dropped' };
+    expect(shownChange([...lines, same], same)).toBe(null);
+  });
+  it('a line repeated word for word shows nothing', () => {
+    expect(shownChange(lines, { ...lines[1], change: null })).toBe(null);
   });
 });
