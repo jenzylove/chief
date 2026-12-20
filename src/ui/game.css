@@ -226,3 +226,8 @@ button.cta.big { font-size: 34px; padding: 12px 70px; margin-top: 6px; }
 .introrole { font: 14px var(--mono); color: var(--lamp); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 10px; }
 .intro p { margin: 4px 0; font-size: 18px; font-weight: 600; color: #dfe4ef; }
 .introkeys { margin-top: 12px; font: 13px var(--mono); color: var(--dim); letter-spacing: .06em; }
+.rule { top: auto; bottom: 6vh; transform: translateX(-50%); padding: 24px 36px 22px; gap: 10px; }
+.rule h2 { font-size: clamp(48px, 5vw, 76px); }
+@keyframes cardin { from { opacity: 0; transform: translate(-50%, 16px) scale(.97); } to { opacity: 1; transform: translateX(-50%); } }
+.shade.center { background: linear-gradient(180deg, rgba(4,6,12,0) 30%, rgba(4,6,12,.55) 60%, rgba(4,6,12,.85) 100%); }
+.select .kicker { color: var(--lamp); }

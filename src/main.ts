@@ -116,7 +116,7 @@ function frontView() {
     // Title, rules and role: a slow drift across the whole tower.
     const t = performance.now() / 1000;
     const rc = phase === 'rules' ? RULES[ruleI].cam : null;
-    v.camera = rc ? { x: rc.x + Math.sin(t * 0.25) * 0.08, floor: rc.floor, span: rc.span } : { x: 2.5 + Math.sin(t * 0.07) * 0.35, floor: 2.05, span: phase === 'role' ? 4.6 : 4.0 };
+    v.camera = rc ? { x: rc.x + Math.sin(t * 0.25) * 0.08, floor: rc.floor - rc.span * 0.22, span: rc.span * 1.25 } : { x: 2.5 + Math.sin(t * 0.07) * 0.35, floor: 2.05, span: phase === 'role' ? 4.6 : 4.0 };
     v.letterbox = 0;
   }
   return v;

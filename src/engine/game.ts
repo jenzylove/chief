@@ -444,8 +444,14 @@ export function moveTo(g: GameState, roomId: string): { state: GameState; notice
   if (!room || g.outcome) return { state: g, noticedBy: [], blocked: true, reason: 'You cannot go there.' };
   const s = clone(g);
   const here = guardsInRoom(s, roomId).filter(x => !s.cleared.includes(x.id));
+  // Each guard counts a sighting at most once every 20 s, so pushing against a blocked door doesn't stack.
+  const seenAt = ((s as GameState & { seenAt?: Record<string, number> }).seenAt ??= {});
   const noticedBy = room.restricted ? here.map(x => x.id) : [];
-  for (const id of noticedBy) s.sus = applyEvent(s.sus, { kind: 'seenRestricted', guard: id }, s.world);
+  for (const id of noticedBy) {
+    if (seenAt[id] !== undefined && s.t - seenAt[id] < 20) continue;
+    seenAt[id] = s.t;
+    s.sus = applyEvent(s.sus, { kind: 'seenRestricted', guard: id }, s.world);
+  }
 
   if (roomId === VAULT_ROOM && here.length) {
     checkWake(s);
