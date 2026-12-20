@@ -13,6 +13,12 @@ const REACH = 0.42;        // how close counts as "next to" someone, in room wid
 export const GUARD_SEP = 0.18;
 /** At the start nobody stands this close to the player's spawn. */
 export const SPAWN_CLEAR = 0.28;
+/** Guards never stand closer than this to the player (the cart, the toolbox): bodies never overlap. */
+export const PLAYER_CLEAR = 0.21;
+/** Guards walking the same way keep this far apart, so they never move as one stacked body. */
+export const WALK_GAP = 0.2;
+/** At most this many radio bubbles show over heads at once; the walkie keeps the rest. */
+export const RADIO_BUBBLES = 2;
 /** At most one "I heard about you" nod every this many seconds. */
 export const NOD_GAP = 4;
 /** How long someone counts as the speaker after a line, in seconds. */
@@ -136,13 +142,24 @@ export class Play {
   /** A spot in the room near `want`, inside his zones, clear of other guards and of the player's spawn at the start. */
   spotFor(id: string, room: E.Room, want: number): number {
     const zones = this.zones(id, room);
-    const others: number[] = [];
+    const guardsAt: number[] = [];
     for (const [oid, ob] of this.guards) {
       if (oid === id || ob.climbing) continue;
       const end = ob.route.length ? ob.route[ob.route.length - 1] : { x: ob.x, floor: ob.floor };
-      if (end.floor === room.floor && Math.floor(end.x) === room.x) others.push(this.standX(oid));
+      if (end.floor === room.floor && Math.floor(end.x) === room.x) guardsAt.push(this.standX(oid));
     }
-    if (this.now < START_GRACE && room.floor === this.you.floor && Math.floor(this.you.x) === room.x) others.push(this.you.x, this.you.x - SPAWN_CLEAR + GUARD_SEP, this.you.x + SPAWN_CLEAR - GUARD_SEP);
+    const others = [...guardsAt];
+    // keep off you too, unless the room is packed (then keeping off each other matters more); always at the start
+    if (room.floor === this.you.floor && Math.floor(this.you.x) === room.x && (this.now < START_GRACE || guardsAt.length < 4)) {
+      if (this.now < START_GRACE) others.push(this.you.x, this.you.x - SPAWN_CLEAR + GUARD_SEP, this.you.x + SPAWN_CLEAR - GUARD_SEP);
+      else others.push(this.you.x);
+      // nobody stands between you and the guard you are talking to
+      const pb = this.convo ? this.guards.get(this.convo.guard) : undefined;
+      if (pb && this.convo!.guard !== id && pb.floor === room.floor) {
+        const lo = Math.min(pb.x, this.you.x), hi = Math.max(pb.x, this.you.x);
+        for (let x = lo; x <= hi; x += 0.09) others.push(x);
+      }
+    }
     const cands: number[] = [];
     const clampZ = (x: number) => {
       let best = x, d = Infinity;
@@ -151,9 +168,11 @@ export class Play {
     };
     cands.push(clampZ(want));
     for (const [lo, hi] of zones) for (let k = 0; k <= 8; k++) cands.push(room.x + lo + (hi - lo) * k / 8);
+    // clear of everyone if the room allows; in a packed room keeping off the other guards comes first
+    for (const c of cands) if (Math.min(Infinity, ...others.map(o => Math.abs(o - c))) >= GUARD_SEP) return c;
     let best = cands[0], bestGap = -1;
     for (const c of cands) {
-      const gap = Math.min(Infinity, ...others.map(o => Math.abs(o - c)));
+      const gap = Math.min(Infinity, ...guardsAt.map(o => Math.abs(o - c)));
       if (gap >= GUARD_SEP) return c;
       if (gap > bestGap) { bestGap = gap; best = c; }
     }
@@ -305,6 +324,20 @@ export class Play {
     this.you.facing = (b && b.x > this.you.x) ? 1 : -1;
     this.you.route = [];
     this.convo = { guard, stop, until: this.g.t + STOP_SECONDS, answered: false, opener };
+    // anyone standing on you, on him, or between you two steps aside
+    if (b && b.floor === this.you.floor) {
+      const lo = Math.min(b.x, this.you.x) - PLAYER_CLEAR, hi = Math.max(b.x, this.you.x) + GUARD_SEP;
+      for (const [oid, o] of this.guards) {
+        if (oid === guard || o.climbing || o.floor !== this.you.floor) continue;
+        // where he stands, or where he is walking to in this room
+        const end = o.route.length ? o.route[o.route.length - 1] : { x: o.x, floor: o.floor };
+        if (end.floor !== o.floor || end.x < lo || end.x > hi) continue;
+        if (o.route.length > 1) continue; // only passing through on his way somewhere else
+        const room = this.roomAt(end.x, o.floor);
+        const to = this.spotFor(oid, room, end.x);
+        if (Math.abs(to - o.x) > 0.02) { o.route = [{ x: to, floor: o.floor }]; o.idleUntil = this.now + 4; }
+      }
+    }
     this.checked.add(guard);
     if (opener) this.say(guard, opener, 'stop');
   }
@@ -320,6 +353,8 @@ export class Play {
     const c = this.convo;
     if (!c) return;
     this.convo = null;
+    // what was said lives in the dialog; nothing of it lingers over heads once you walk away
+    this.bubbles = this.bubbles.filter(b => !((b.who === 'you' || b.who === c.guard) && (b.kind === 'talk' || b.kind === 'reply' || b.kind === 'sharp' || b.kind === 'stop')));
     this.quietUntil.set(c.guard, this.now + 30);
     this.lastConvoEnd = this.now;
     this.graceUntil = this.now + (this.inVaultRoom() ? Math.max(grace, 8) : grace);
@@ -449,12 +484,30 @@ export class Play {
       }
       const step = b.route[0];
       if (!step) { b.moving = false; continue; }
-      if (step.floor !== b.floor) { b.floor = step.floor; b.climbing = 0.8; b.route.shift(); continue; }
+      if (step.floor !== b.floor) {
+        // one at a time on the stairs, so two guards never arrive inside each other
+        if ([...this.guards.values()].some(o => o !== b && o.climbing > 0 && Math.abs(o.x - b.x) < WALK_GAP)) { b.moving = false; continue; }
+        b.floor = step.floor; b.climbing = 0.8; b.route.shift(); continue;
+      }
       const d = step.x - b.x, v = (b.speed ?? GUARD_WALK) * dt;
+      // walking the same way as someone just ahead: hang back a step instead of walking inside him
+      if (Math.abs(d) > v && this.walkingBehind(gu.id, b, Math.sign(d))) { b.moving = false; b.facing = d > 0 ? 1 : -1; continue; }
       if (Math.abs(d) <= v) { b.x = step.x; b.route.shift(); b.moving = false; }
       else { b.x += Math.sign(d) * v; b.facing = d > 0 ? 1 : -1; b.moving = true; }
     }
     this.separate(dt);
+  }
+
+  /** Another guard is walking the same way just ahead of this one, on his floor. */
+  walkingBehind(id: string, b: Body, dir: number): boolean {
+    for (const [oid, o] of this.guards) {
+      if (oid === id || o.climbing || o.floor !== b.floor || !o.route.length || o.route[0].floor !== o.floor) continue;
+      const od = Math.sign(o.route[0].x - o.x);
+      if (od !== dir) continue;
+      const ahead = (o.x - b.x) * dir;
+      if (ahead > 0 && ahead < WALK_GAP) return true;
+    }
+    return false;
   }
 
   /** Guards standing still never stand inside each other: overlapping pairs step apart, inside their own room. */
@@ -541,6 +594,14 @@ export class Play {
   }
 
   // ---------- View ----------
+  /** What shows over heads: everything said to your face, and only the newest few radio lines. */
+  shownBubbles(): BubbleView[] {
+    const radio = (k: BubbleKind) => k === 'relay' || k === 'chatter' || k === 'fake' || k === 'bad';
+    const keep = new Set(this.bubbles.filter(b => radio(b.kind)).sort((a, b) => a.age - b.age).slice(0, RADIO_BUBBLES));
+    return this.bubbles.filter(b => !radio(b.kind) || keep.has(b));
+  }
+
+
   view(overview = false): ViewState {
     const g = this.g;
     const actors: ActorView[] = [];
@@ -562,7 +623,7 @@ export class Play {
     const chiefRoom = E.roomById(g.world, 'f3-chief')!;
     actors.push({ id: 'chief', x: chiefRoom.x + 0.45, floor: 3, facing: 1, pose: g.chief.awake ? 'alarm' : 'sleep', look: CHIEF_LOOK, label: 'CHIEF', name: 'The Chief', sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false });
     return {
-      g, actors, bubbles: g.outcome ? [] : this.bubbles, trails: this.trails, marker: overview || g.outcome ? null : this.marker(), hint: overview || g.outcome ? null : this.hint(), ended: !!g.outcome,
+      g, actors, bubbles: g.outcome ? [] : this.shownBubbles(), trails: this.trails, marker: overview || g.outcome ? null : this.marker(), hint: overview || g.outcome ? null : this.hint(), ended: !!g.outcome,
       focus: 'you', overview, chiefCalm: Math.max(0, 1 - g.sus.building / 70), chiefAwake: g.chief.awake, vaultOpen: g.looted,
       alarm: g.chief.awake || g.outcome === 'caught', t: this.now,
     };

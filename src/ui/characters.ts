@@ -198,13 +198,13 @@ function buildRig(look: Look, pose: Pose, t: number, seed: number): Rig {
     }
     case 'talk': {
       // every motion here repeats every TALK_P seconds so it can be cached
-      // One hand: elbow tucked by the side, forearm raised so the open hand sits at chest height,
-      // close to the body. It lifts a little on the stressed words and never reaches toward the listener.
-      // The other arm hangs still.
+      // One open hand out in front at waist height, palm up, the way people explain something.
+      // The forearm points forward and away from the chest, so the hand never sits on the body
+      // (a hand at the chest reads as hand rubbing). It lifts a little on the stressed words. The other arm hangs still.
       const w0 = TAU / TALK_P;
       const sg = Math.max(0, Math.sin(t * w0 + seed));
       const g = sg * sg * (3 - 2 * sg);
-      r.armN = { a1: 0.1 + 0.06 * g, a2: 2.35 + 0.16 * g };
+      r.armN = { a1: 0.22 + 0.06 * g, a2: 1.3 + 0.18 * g };
       r.armF = { a1: -0.04, a2: 0.03 };
       r.palmN = true; r.nearBusy = true;
       r.mouth = Math.max(0, Math.sin(t * w0 * 5 + seed)) * (Math.sin(t * w0 + 1 + seed) > -0.6 ? 1 : 0);
@@ -215,7 +215,7 @@ function buildRig(look: Look, pose: Pose, t: number, seed: number): Rig {
     case 'stop': {
       // one forearm out at chest height, palm toward the player, fingers up; the other arm down.
       // The hand stays below the shoulder and well clear of the face.
-      r.armN = { a1: 0.42, a2: 1.9 };
+      r.armN = { a1: 0.78, a2: 1.62 };
       r.handN = Math.PI - 0.05;
       r.armF = { a1: -0.03, a2: 0.03 };
       r.palmN = true; r.nearBusy = true;

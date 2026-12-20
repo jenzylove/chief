@@ -1593,28 +1593,31 @@ export class Scene implements SceneAPI {
     const h = v.hint;
     if (!h) return;
     const c = this.ctx;
-    const m = /^(\S{1,6})\s{2,}(.+)$/.exec(h.text);
-    const key = m ? m[1] : '', rest = m ? m[2] : h.text;
+    // "W  Up   S  Down": every key gets its own cap, not just the first
+    const parts = h.text.split(/\s{3,}/).map(p => { const m = /^(\S{1,6})\s{2,}(.+)$/.exec(p); return m ? { key: m[1], rest: m[2] } : { key: '', rest: p }; });
     const x = this.sx(h.x * RW), y = this.sy(footY(h.floor)) + 24;
     c.save();
-    c.font = `600 15px ${SPEECH}`;
-    const tw = this.tw(`600 15px ${SPEECH}`, rest);
-    const kw = key ? Math.max(26, this.tw(`700 14px ${SPEECH}`, key) + 14) : 0;
-    const total = kw + (key ? 8 : 0) + tw + 22;
+    const widths = parts.map(p => ({ kw: p.key ? Math.max(26, this.tw(`700 14px ${SPEECH}`, p.key) + 14) : 0, tw: this.tw(`600 15px ${SPEECH}`, p.rest) }));
+    const total = widths.reduce((s, w, i) => s + w.kw + (w.kw ? 8 : 0) + w.tw + (i ? 18 : 0), 0) + 22;
     let bx = clamp(x - total / 2, 6, this.W - total - 6);
     const by = clamp(y, 30, this.H - 40);
     c.beginPath(); c.roundRect(bx, by - 15, total, 32, 6); c.fillStyle = 'rgba(8,12,22,0.92)'; c.fill(); c.strokeStyle = 'rgba(255,255,255,0.18)'; c.lineWidth = 1; c.stroke();
     bx += 6;
-    if (key) {
-      const bounce = Math.max(0, Math.sin(v.t * 5)) * 1.5;
-      c.beginPath(); c.roundRect(bx, by - 11 + bounce, kw, 24, 4); c.fillStyle = '#4a5060'; c.fill();
-      c.beginPath(); c.roundRect(bx, by - 11, kw, 21 + bounce * 0.3, 4); c.fillStyle = '#eef1f6'; c.fill();
-      c.font = `700 14px ${SPEECH}`; c.fillStyle = '#111522'; c.textAlign = 'center'; c.textBaseline = 'middle';
-      c.fillText(key, bx + kw / 2, by - 0.5);
-      bx += kw + 8;
-    }
-    c.font = `600 15px ${SPEECH}`; c.fillStyle = '#eef1f6'; c.textAlign = 'left'; c.textBaseline = 'middle';
-    c.fillText(rest, bx + 4, by + 1);
+    parts.forEach((p, i) => {
+      const { kw, tw } = widths[i];
+      if (i) bx += 18;
+      if (p.key) {
+        const bounce = Math.max(0, Math.sin(v.t * 5)) * 1.5;
+        c.beginPath(); c.roundRect(bx, by - 11 + bounce, kw, 24, 4); c.fillStyle = '#4a5060'; c.fill();
+        c.beginPath(); c.roundRect(bx, by - 11, kw, 21 + bounce * 0.3, 4); c.fillStyle = '#eef1f6'; c.fill();
+        c.font = `700 14px ${SPEECH}`; c.fillStyle = '#111522'; c.textAlign = 'center'; c.textBaseline = 'middle';
+        c.fillText(p.key, bx + kw / 2, by - 0.5);
+        bx += kw + 8;
+      }
+      c.font = `600 15px ${SPEECH}`; c.fillStyle = '#eef1f6'; c.textAlign = 'left'; c.textBaseline = 'middle';
+      c.fillText(p.rest, bx + 4, by + 1);
+      bx += tw;
+    });
     c.restore();
   }
 
@@ -1657,13 +1660,13 @@ export class Scene implements SceneAPI {
       case 'talk': return { bg: RADIO, fg: '#03140a', border: '', font: sp(600), radio: false, lh: 18 };
       case 'reply': return { bg: '#F1EEE6', fg: '#121624', border: '', font: sp(600), radio: false, lh: 18 };
       case 'sharp': return { bg: SHARP, fg: '#150a2a', border: '#e3d4ff', font: sp(700), radio: false, lh: 18 };
-      case 'relay': return { bg: LAMP, fg: '#1e1204', border: '', font: mo(14), radio: true, lh: 17 };
+      case 'relay': return { bg: 'rgba(14,18,30,0.94)', fg: '#ffe2b3', border: LAMP, font: mo(14), radio: true, lh: 17 };
       case 'fake': return { bg: 'rgba(24,16,4,0.94)', fg: LAMP, border: LAMP, font: mo(14, 'italic '), radio: true, lh: 17 };
       case 'chief':
       case 'bad': return { bg: ALARM, fg: '#ffffff', border: '#ffb0a8', font: sp(700, 16), radio: false, lh: 19 };
       case 'code': return { bg: '#0b5a30', fg: '#ffffff', border: RADIO, font: mo(30), radio: true, lh: 34 };
       case 'chatter': return { bg: 'rgba(14,20,36,0.86)', fg: '#a6b2c6', border: 'rgba(166,178,198,0.3)', font: mo(12.5), radio: true, lh: 15 };
-      case 'stop': return { bg: LAMP, fg: '#170c00', border: '#fff0d0', font: sp(800, 17), radio: false, lh: 20 };
+      case 'stop': return { bg: '#F1EEE6', fg: '#170c00', border: ALARM, font: sp(800, 17), radio: false, lh: 20 };
     }
   }
 
@@ -1682,6 +1685,8 @@ export class Scene implements SceneAPI {
     for (const [who, list] of byActor) {
       list.sort((a, b) => a.age - b.age); // newest first, nearest the head
       const p = this.placed.find(q => q.a.id === who);
+      // a speaker off screen says nothing over the scene: the walkie has his line. Only the code and the Chief still pin to the edge.
+      if (!p && !list.some(b => b.kind === 'code' || b.kind === 'chief')) continue;
       let ax: number, ay: number, off = false;
       if (p) { ax = p.sx; ay = this.headTop(p) - 26; }
       else {

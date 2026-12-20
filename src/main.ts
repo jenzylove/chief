@@ -78,7 +78,7 @@ const ease = (k: number) => k * k * (3 - 2 * k);
 const RULES: { h: string; p: string; cam: { x: number; floor: number; span: number }; red?: boolean }[] = [
   { h: 'The job', p: 'Get into the vault on the top floor of Meridian Tower and walk out before morning. Nobody knows who you are, so you talk your way in.', cam: { x: 2.5, floor: 2.3, span: 3.4 } },
   { h: 'The guards', p: 'They stop you and ask who you are. Type your answer. Lies about tonight get caught, so stick to what you know.', cam: { x: 1.5, floor: 1, span: 1.6 } },
-  { h: 'The radio', p: "Tell one guard a story he can't check. He repeats it on the radio, and guards who hear it let you pass.", cam: { x: 2.0, floor: 2, span: 1.9 } },
+  { h: 'The radio', p: "Tell one guard a story nobody can check. It goes out on the radio, and guards who hear it let you pass.", cam: { x: 2.0, floor: 2, span: 1.9 } },
   { h: 'The vault', p: 'The code is read out once, with about {AIR} left on the clock. Catch it, reach the vault on floor 3, press E and type it. Then walk out the lobby.', cam: { x: 2.5, floor: 3, span: 1.4 }, red: true },
   { h: 'The Chief', p: 'Make the tower suspicious and he wakes up. Then you answer to him.', cam: { x: 1.45, floor: 3, span: 1.1 }, red: true },
 ];
@@ -87,16 +87,28 @@ let demo: Play | null = null;
 let phase: 'boot' | 'title' | 'film' | 'rules' | 'role' = 'boot';
 let filmT = 0, ruleI = 0, lastCap = '';
 
+/** The front screens' one radio moment: a guard passes the story to another guard, both in shot. */
+function demoRelay(v: ReturnType<Play['view']>, lo: number, hi: number, age: number) {
+  const f2 = v.actors.filter(x => x.floor === 2 && x.id !== 'chief' && x.x >= lo && x.x <= hi).sort((p, q) => p.x - q.x);
+  if (f2.length < 2) return;
+  const from = f2[0], to = f2[f2.length - 1];
+  const she = (demo!.g.world.cleanerTonight as { woman?: boolean }).woman === false ? 'he' : 'she';
+  v.trails = [...v.trails, { from: from.id, to: to.id, age: age % 2.4, bad: false }];
+  v.bubbles = [{ who: from.id, text: `New cleaner on two. Says ${she} is on tonight's list.`, kind: 'relay', age, life: 9999 }];
+}
+
 function frontView() {
   const v = demo!.view(false);
   v.actors = v.actors.filter(a => a.id !== 'you').map(a => ({ ...a, selected: false, pose: a.pose === 'stop' || a.pose === 'talk' ? 'idle' : a.pose, torch: false }));
-  v.bubbles = v.bubbles.filter(b => b.kind === 'relay' || b.kind === 'chatter');
+  // Nothing talks over the front screens except the one scripted radio moment below.
+  v.bubbles = []; v.trails = [];
   v.marker = null; v.hint = null; v.torches = false;
-  if (phase === 'film') {
-    // Keep the Chief's office clear so he reads in the close shot.
-    v.actors = v.actors.filter(a => a.id === 'chief' || !(a.floor === 3 && a.x >= 1 && a.x < 2));
-    v.bubbles = [];
+  if (phase === 'film' || (phase === 'rules' && ruleI >= 3)) {
+    // Keep the Chief's office clear so he reads in the close shot, and only the door guard at the vault.
+    const door = demo!.doorGuard();
+    v.actors = v.actors.filter(a => a.id === 'chief' || !(a.floor === 3 && a.x >= 1 && a.x < 2) && !(a.floor === 3 && a.x >= 2 && a.x < 3 && a.id !== door));
   }
+  if (phase === 'rules' && ruleI === 2) demoRelay(v, 0.9, 3.3, performance.now() / 1000);
   if (phase === 'film') {
     let i = 0; while (i < FILM.length - 2 && filmT >= FILM[i + 1].at) i++;
     const a = FILM[i], b = FILM[i + 1];
@@ -104,14 +116,7 @@ function frontView() {
     v.camera = { x: a.x + (b.x - a.x) * k, floor: a.floor + (b.floor - a.floor) * k, span: Math.exp(Math.log(a.span) + (Math.log(b.span) - Math.log(a.span)) * k) };
     v.letterbox = Math.min(1, filmT / 0.8, (FILM_END - filmT) / 0.8);
     // The rumor shot: one guard passes a story to another over the radio.
-    if (filmT > 10.5 && filmT < 18) {
-      const f2 = v.actors.filter(x => x.floor === 2 && x.id !== 'chief').sort((p, q) => p.x - q.x);
-      if (f2.length > 1) {
-        const from = f2[0], to = f2[f2.length - 1];
-        v.trails = [...v.trails, { from: from.id, to: to.id, age: (filmT - 10.5) % 2.4, bad: false }];
-        v.bubbles = [...v.bubbles, { who: from.id, text: `${from.name.split(', ').pop()}: New cleaner on two. Says ${(demo!.g.world.cleanerTonight as { woman?: boolean }).woman === false ? 'he' : 'she'} is on tonight's list.`, kind: 'relay', age: filmT - 10.5, life: 7 }];
-      }
-    }
+    if (filmT > 10.5 && filmT < 18) { demoRelay(v, 1.05, 3.2, filmT - 10.5); v.bubbles[0] && (v.bubbles[0].life = 7.5); }
   } else {
     // Title, rules and role: a slow drift across the whole tower.
     const t = performance.now() / 1000;
@@ -130,8 +135,21 @@ function setCaption(text: string) {
   setTimeout(() => { el.textContent = text; if (text) el.classList.add('on'); }, 260);
 }
 
+/** Title, rules and role: the demo guards hold still where they stand and step apart, so no two bodies ever merge in a close shot. */
+const frozen = new Map<string, { x: number; floor: number; facing: number }>();
 function frontTick(dt: number) {
+  const hold = phase !== 'film';
+  if (!hold) frozen.clear();
+  else for (const [id, b] of demo!.guards) if (!frozen.has(id)) frozen.set(id, { x: b.x, floor: b.floor, facing: b.facing });
   demo!.update(dt);
+  if (hold) {
+    for (const [id, b] of demo!.guards) {
+      const f = frozen.get(id)!;
+      b.x = f.x; b.floor = f.floor as typeof b.floor; b.facing = f.facing as typeof b.facing; b.route = []; b.moving = false; b.climbing = 0;
+    }
+    demo!.separate(dt);
+    for (const [id, b] of demo!.guards) frozen.set(id, { x: b.x, floor: b.floor, facing: b.facing });
+  }
   if (phase === 'film') {
     filmT += dt;
     let cap = ''; for (const s of FILM) if (filmT >= s.at && s.cap !== undefined) cap = s.cap;
@@ -146,7 +164,7 @@ function frontTick(dt: number) {
 function front() {
   cancelAnimationFrame(rafId);
   play = null; overlay = 'none';
-  demo = new Play(seed, 'cleaner');
+  demo = new Play(seed, 'cleaner'); frozen.clear();
   phase = 'boot'; filmT = 0; ruleI = 0; lastCap = '';
   app.innerHTML = `
   <div class="front">
@@ -166,7 +184,6 @@ async function title() {
     <div class="titlecard">
       <div class="kicker">A HEIST IN ONE NIGHT</div>
       <h1 class="logo">DON'T WAKE<br><span>THE CHIEF</span></h1>
-      <div class="credit">Every guard is voiced live on Fireworks</div>
     </div>
     <div class="loader" id="loader">
       <div class="loadbar"><i id="loadfill"></i></div>
@@ -188,7 +205,7 @@ async function title() {
   const wait = 1500 - (performance.now() - t0); if (wait > 0) await new Promise(r => setTimeout(r, wait));
   if (phase !== 'boot') return;
   phase = 'title';
-  document.getElementById('loader')!.innerHTML = `<button class="press" id="start">Click to start</button>`;
+  document.getElementById('loader')!.innerHTML = `<button class="press" id="start">Click to start</button><div class="fwline">Every guard and the Chief speak live on Fireworks AI</div>`;
   document.getElementById('start')!.onclick = film;
 }
 
@@ -235,7 +252,6 @@ function role() {
   const covers: Cover[] = ['cleaner', 'tech', 'newhire'];
   document.getElementById('layer')!.innerHTML = `
     <div class="select">
-      <div class="kicker">CHOOSE YOUR ROLE</div>
       <h2>Who are you tonight?</h2>
       <div class="cards">${covers.map((c, i) => `
         <button class="cover ${c === chosen ? 'on' : ''}" data-cover="${c}">
@@ -298,7 +314,8 @@ function start(cover: Cover) {
     if (kind === 'vault-enter') {
       const el = document.getElementById('intro'); if (!el) return;
       el.innerHTML = `<div class="kicker">THE VAULT</div><h3>Press E at the keypad</h3><p>${play!.g.knowsCode ? 'Type the code you heard on the radio.' : 'The code has not aired yet. Wait here and listen to the radio.'}</p>`;
-      el.classList.add('on'); setTimeout(() => el.classList.remove('on'), 5000);
+      play!.notice = ''; // the card already says it; one message at a time
+      el.classList.add('on', 'vaultcard'); setTimeout(() => el.classList.remove('on'), 5000);
     }
   };
   cancelAnimationFrame(rafId); demo = null;
@@ -328,7 +345,7 @@ function start(cover: Cover) {
   runScene(canvas, () => { const v = play!.view(overview); if (!overview) v.span = 2.15; return v; }, dt => frameTick(dt));
   document.getElementById('wkey')!.onclick = () => toggleWalkie();
   const intro = document.getElementById('intro')!;
-  intro.innerHTML = `<div class="kicker">YOUR COVER</div><h3>${esc(COVERS[cover].alias)}</h3><div class="introrole">${esc(COVERS[cover].role)}</div>${E.coverSheet(play.g.world, cover).map(x => `<p>${esc(x)}</p>`).join('')}<div class="introkeys">A D walk · W S stairs · E talk · L radio</div>`;
+  intro.innerHTML = `<div class="kicker">YOUR COVER</div><h3>${esc(COVERS[cover].alias)}</h3><div class="introrole">${esc(COVERS[cover].role)}</div>${E.coverSheet(play.g.world, cover).map(x => `<p>${esc(x)}</p>`).join('')}`;
   intro.classList.add('on');
   setTimeout(() => intro.classList.remove('on'), 7000);
   canvas.addEventListener('click', e => {
@@ -371,6 +388,9 @@ function frameTick(dt: number) {
   const before = play.g.radio.length, t0 = play.g.t;
   play.update(dt);
   if (play.g.outcome) return end();
+  // the vault card only makes sense while you stand in the vault
+  const intro = document.getElementById('intro');
+  if (intro?.classList.contains('vaultcard') && intro.classList.contains('on') && !play.inVaultRoom()) intro.classList.remove('on');
   music.setTension(Math.min(1, play.g.sus.building / 70 + (play.g.chief.awake ? 1 : 0)));
   sideAcc += dt;
   if (play.g.radio.length !== before) { sfx.squelch?.(); renderSide(); }
@@ -519,8 +539,10 @@ function radioPanel() {
     }).join('') || '<div class="line">Static. Nobody is talking yet.</div>';
   }
   const roots = g.claims.filter(c => c.speaker === 'player' && !c.parentId);
-  const chains = roots.map(c => E.lieChain(g.radio, c.id)).filter(ch => ch.length);
-  if (!chains.length) return '<div class="line">Nothing you said is on the radio yet. Tell a guard something he cannot check.</div>';
+  // one line you said can carry several claims on the same radio chain: show each chain once
+  const seenChain = new Set<string>();
+  const chains = roots.map(c => E.lieChain(g.radio, c.id)).filter(ch => ch.length && !seenChain.has(ch[0].lineId) && !!seenChain.add(ch[0].lineId));
+  if (!chains.length) return '<div class="line">Nothing you said is on the radio yet. Tell a guard something nobody can check.</div>';
   return chains.map(ch => `<div class="chain"><b>“${esc(ch[0].raw)}”</b>${ch.map(h => `<div class="hop ${g.flagged.includes(h.lineId) ? 'bad' : ''}">${esc(h.unit)}: ${esc(E.radioBody(h.text))}${h.change ? ` <i>${esc(h.change)}</i>` : ''}</div>`).join('')}</div>`).join('');
 }
 
@@ -539,6 +561,7 @@ function renderTalk() {
   const g = play.g, c = play.convo;
   const dlg = document.getElementById('dialog'); if (!dlg) return;
   dlg.classList.toggle('live', !!c);
+  dlg.classList.toggle('stop', !!c && c.stop && !c.answered);
   const gu = c ? E.getGuard(g.world, c.guard)! : null;
   const who = document.getElementById('who')!, line = document.getElementById('sayline')!, meta = document.getElementById('meta')!;
   if (gu) {
@@ -590,9 +613,9 @@ function renderOverlay() {
     const units = g.world.guards.filter(x => x.floor === floor);
     ov.innerHTML = `<div class="overlay"><div class="panel calm">
       <h2>Spare radio</h2>
-      <div class="meta">Speak as another guard. One fake call per floor. His whole channel hears it, and the Chief can find it later.</div>
+      <div class="meta">Speak in another guard's name. One fake call per floor. Everyone on the channel hears it, and the Chief can find it later.</div>
       <div class="row"><select id="fakeas">${units.map(x => `<option value="${x.id}">${esc(E.guardDisplayName(x))}</option>`).join('')}</select></div>
-      <div class="row"><input id="faketext" autocomplete="off" placeholder="What you say as him, for example: Dave sent the new cleaner up"><button id="fakego">Send</button><button id="fakeno" class="ghost">Cancel</button></div>
+      <div class="row"><input id="faketext" autocomplete="off" placeholder="What you say, for example: Dave sent the new cleaner up"><button id="fakego">Send</button><button id="fakeno" class="ghost">Cancel</button></div>
     </div></div>`;
     const ft = document.getElementById('faketext') as HTMLInputElement;
     ft.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') sendFake((document.getElementById('fakeas') as HTMLSelectElement).value, ft.value); if (e.key === 'Escape') { overlay = 'none'; renderAll(); } });
@@ -660,7 +683,9 @@ function end() {
   const neverWoke = g.chief.wakes === 0;
   play.clearBubbles();
   const head = o === 'win' ? (neverWoke ? 'Clean job. He never woke up.' : 'You got out. Just.') : o === 'caught' ? 'Lockdown. The Chief has you.' : 'Daylight. The day shift is here.';
-  const longest = Math.max(0, ...g.claims.filter(c => c.speaker === 'player').map(c => E.lieChain(g.radio, c.id).length));
+  // only a story counts: a rude line passed on as a warning is not your story spreading
+  const roots = E.storyRoots(g);
+  const longest = Math.max(0, ...[...roots].map(id => E.lieChain(g.radio, id).filter(h => !g.flagged.includes(h.lineId)).length));
   const left = Math.max(0, E.RUN_SECONDS - g.t);
   const models = Object.entries(meter.byModel()).map(([m, n]) => `${prettyModel(m)}: ${n}`).join(' · ');
   const saved = meter.baseline > 0 ? Math.round((1 - meter.actual / meter.baseline) * 100) : 0;
@@ -668,7 +693,7 @@ function end() {
     <div class="kicker">${o === 'win' ? 'HEIST COMPLETE' : 'HEIST FAILED'}</div>
     <h1>${head}</h1>
     <div class="stats">
-      <div><b>${mmss(left)}</b>left on the clock</div><div><b>${g.cleared.length}</b>guards fooled</div><div><b>${longest}</b>radio hops for your story</div>
+      ${o === 'win' ? `<div><b>${mmss(left)}</b>left on the clock</div>` : `<div><b>${mmss(Math.min(E.RUN_SECONDS, g.t))}</b>inside the tower</div>`}<div><b>${g.cleared.length}</b>guards fooled</div><div><b>${longest}</b>radio hops for your story</div>
     </div>
     <div class="row center"><button class="cta big" id="again">Play again</button></div>
     ${DEBUG ? `<div class="meta">${usd(meter.baseline)} on ${BASELINE.name}, ${saved}% less · median reply ${(meter.medianMs / 1000).toFixed(1)} s · ${models}</div>` : ''}

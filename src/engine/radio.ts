@@ -68,7 +68,13 @@ export function thirdPerson(raw: string, p: PlayerPronoun): string {
   const he = p.he ?? (p.hes.startsWith('she') ? 'she' : p.hes.startsWith('he') ? 'he' : 'they');
   const his = p.his ?? (he === 'she' ? 'her' : he === 'he' ? 'his' : 'their');
   const is = he === 'they' ? 'are' : 'is';
-  return bare(raw)
+  // "he think" reads broken on the radio: a plain verb right after I takes its s ("he thinks"), unless the player is "they"
+  const verb = (v: string) => he === 'they' ? v : /^(have)$/i.test(v) ? 'has' : /^(do|go)$/i.test(v) ? v + 'es' : /(s|sh|ch|x)$/i.test(v) ? v + 'es' : /[^aeiou]y$/i.test(v) ? v.slice(0, -1) + 'ies' : v + 's';
+  const VERBS = 'think|know|work|need|want|come|clean|fix|guess|believe|mean|like|hope|check|look|feel|do|go|have|handle|deliver|cover|report|answer|start|stop|bring|carry|keep|take|get|say|see';
+  const out = bare(raw)
+    // small talk at the front of a line never goes out on the radio
+    .replace(/^(?:(?:sorry|hi|hey|hello|um+|uh+|oh|well|look|ok|okay|yeah|yes|so|evening|good evening)\b[,!.]*\s*)+/i, '')
+    .replace(new RegExp(`\\bI ((?:just|really|only|also|still|always|never|usually) )?(${VERBS})\\b`, 'g'), (_m, adv: string | undefined, v: string) => `${he} ${adv ?? ''}${verb(v)}`)
     .replace(/\bI'm\b|\bI am\b/gi, `${he} ${is}`)
     .replace(/\bI've\b/gi, `${he} ${he === 'they' ? 'have' : 'has'}`)
     .replace(/\bI'll\b/gi, `${he} will`)
@@ -80,6 +86,8 @@ export function thirdPerson(raw: string, p: PlayerPronoun): string {
     .replace(/\bmy\b/gi, his)
     .replace(/\bme\b/gi, p.him)
     .replace(/\bwe're\b/gi, 'they are').replace(/\bwe\b/gi, 'they').replace(/\bus\b/gi, 'them').replace(/\bour\b/gi, 'their');
+  // a new sentence inside the line starts with a capital
+  return out.replace(/([.!?]\s+)([a-z])/g, (_m, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
 /**

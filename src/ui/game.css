@@ -231,3 +231,25 @@ button.cta.big { font-size: 34px; padding: 12px 70px; margin-top: 6px; }
 @keyframes cardin { from { opacity: 0; transform: translate(-50%, 16px) scale(.97); } to { opacity: 1; transform: translateX(-50%); } }
 .shade.center { background: linear-gradient(180deg, rgba(4,6,12,0) 30%, rgba(4,6,12,.55) 60%, rgba(4,6,12,.85) 100%); }
 .select .kicker { color: var(--lamp); }
+
+/* ---------- Pass 4: white and red carry the screen, gold stays a thin accent ---------- */
+button.cta { background: #f1eee6; color: #0a0c12; box-shadow: 0 6px 24px rgba(0,0,0,.45), 0 0 0 1px rgba(255,255,255,.25); }
+button.cta:hover { background: #fff; color: #000; filter: none; box-shadow: 0 6px 24px rgba(0,0,0,.45), 0 0 0 3px rgba(255,59,59,.55); }
+.banner b.stop { color: var(--alarm); text-shadow: 0 0 16px rgba(255,59,59,.35); }
+.dialog { border-color: rgba(241,238,230,.55); }
+.dialog .portrait { border-color: rgba(241,238,230,.55); }
+.dialog .who { color: var(--ink); }
+.dialog.stop { border-color: var(--alarm); box-shadow: 0 20px 60px rgba(0,0,0,.6), 0 0 0 3px rgba(255,59,59,.18); }
+.dialog.stop .portrait { border-color: var(--alarm); }
+.endscreen.won h1 { color: var(--ink); }
+.react { color: #ffb3ab; }
+.walkie.open { background: linear-gradient(rgba(31,35,43,.98), rgba(18,20,25,.99)); }
+/* the vault card sits low and small, under the vault, never over the middle of the scene */
+.intro.vaultcard { top: auto; bottom: 120px; transform: translate(-50%, 10px); width: min(440px, 80vw); padding: 14px 22px; }
+.intro.vaultcard.on { transform: translate(-50%, 0); }
+.intro.vaultcard h3 { font-size: 30px; }
+.intro.vaultcard p { font-size: 16px; }
+/* Pass 5: the heard code stays readable above the keypad */
+.game:has(#overlay .keypad) .banner { z-index: 11; }
+
+#loader .fwline { pointer-events: none; margin-top: 14px; font: 400 12px var(--mono, 'Share Tech Mono', monospace); letter-spacing: .18em; text-transform: uppercase; color: rgba(232,236,245,.55); text-align: center; }

@@ -63,8 +63,9 @@ const rules: Rule[] = [
   c => {
     if (!HEDGE_RE.test(c.raw)) return null;
     HEDGE_RE.lastIndex = 0;
+    const word = (c.raw.match(new RegExp(HEDGE_RE.source, 'i'))?.[1] ?? 'maybe').toLowerCase().replace(/^i\b/, 'I');
     const raw = cap(c.raw.replace(HEDGE_RE, '').replace(/\s+/g, ' ').trim());
-    return { patch: { raw }, changed: 'the "maybe" dropped' };
+    return { patch: { raw }, changed: `the "${word}" dropped` };
   },
   // 2. Times drift by 15 or 30 minutes.
   (c, r) => {

@@ -268,7 +268,7 @@ export function coverSheet(world: World, cover: 'cleaner' | 'tech' | 'newhire'):
   }
   const nights = world.staff.filter(p => p.shift === 'night' && !p.onVacation).map(p => p.name);
   return [
-    `The tenant is ${manager.company}. ${manager.name} is the Building Manager.`,
+    `You started this week. The tenant is ${manager.company}, and ${manager.name} is the Building Manager.`,
     `On leave: ${world.staff.filter(p => p.onVacation).map(p => p.name).join(', ')}.${nights.length ? ` On nights: ${nights.join(', ')}.` : ''}`,
   ];
 }
