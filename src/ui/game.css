@@ -318,3 +318,19 @@ html.touch .skip span { display: none; }
 /* Which model wrote a line (or read your words) and how long it took. Quiet on purpose. */
 .tag { display: inline-block; margin-left: 8px; font: 10px/1 var(--mono); color: var(--dim); opacity: .55; letter-spacing: .02em; white-space: nowrap; vertical-align: baseline; text-decoration: none; font-style: normal; font-weight: 400; }
 .wscreen .tag { color: inherit; opacity: .45; margin-left: 6px; }
+
+/* Debrief: how you got in, and your night under a door rule */
+.endscreen { overflow-y: auto; }
+.debrief { width: 100%; max-width: 880px; text-align: left; background: rgba(10,14,26,.82); border-left: 3px solid var(--lamp); padding: 16px 22px; font: 15px/1.45 var(--mono); color: var(--ink); }
+.debrief .kicker { margin: 10px 0 6px; font-size: 13px; color: var(--lamp); }
+.debrief .kicker:first-child { margin-top: 0; }
+.debrief p { margin: 6px 0; }
+.debrief i { color: #ffd88a; font-style: normal; }
+.debrief .rules { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 4px; }
+.debrief .rules button { font: 13px var(--mono); padding: 8px 12px; border-radius: 6px; border: 1px solid #2b3555; background: #0d1426; color: var(--dim); cursor: pointer; }
+.debrief .rules button.on { background: var(--lamp); color: #10131c; border-color: var(--lamp); }
+.debrief .verdict { font: 400 24px var(--display); text-transform: uppercase; margin-top: 10px; }
+.debrief .verdict.stop { color: #ff6b6b; }
+.debrief .verdict.go { color: #7ee0a1; }
+.debrief .small { font-size: 12px; color: var(--dim); margin-top: 12px; }
+@media (max-height: 540px) { .endscreen { justify-content: flex-start; gap: 10px; } .endscreen h1 { font-size: 40px; } .stats b { font-size: 24px; } .debrief { font-size: 12px; padding: 10px 14px; } .debrief .verdict { font-size: 18px; } }

@@ -90,11 +90,12 @@ export async function POST(req: Request): Promise<Response> {
         : '\nYour last try broke rule 3, 4 or 5. Say it again, simpler, as a person would.');
       text = cleanOrNull(r.text, letsThrough);
     }
+    const written = !text;
     if (!text) {
       const pool = FALLBACK[b.hostile ? 'hostile' : letsThrough ? 'pass' : b.alarm && !b.cleared && verdict !== 'false' ? 'alarm' : b.door && !b.cleared && verdict !== 'false' ? 'door' : verdict] ?? FALLBACK.none;
       text = pool[Math.floor(Math.random() * pool.length)];
     }
-    return json({ text: clip(text, 200), t: r.t, tier: sharp ? 'sharp' : 'easy' });
+    return json({ text: clip(text, 200), t: r.t, tier: sharp ? 'sharp' : 'easy', written });
   } catch {
     return json({ error: 'The guard did not hear you. Try again.' }, 502);
   }

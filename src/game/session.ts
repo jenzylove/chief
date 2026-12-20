@@ -10,6 +10,10 @@ export const meter = new CostMeter();
 export interface Tag { model: string; ms: number }
 export const claimTags = new Map<string, Tag>();
 
+/** Everything the player said tonight, with the exact state it was said in, for the door rule replay. */
+export const nightLog: E.NightStep[] = [];
+export function resetNight() { nightLog.length = 0; }
+
 async function post(path: string, body: unknown): Promise<any> {
   let r: Response;
   try {
@@ -48,6 +52,7 @@ export async function playerTurn(g: E.GameState, guardId: string, line: string):
   const guard = E.getGuard(g.world, guardId)!;
   const claims = await extract(g, line, 'player');
   const res = E.talk(g, guardId, line, claims);           // code: check, score, suspicion, radio report
+  nightLog.push({ kind: 'talk', before: g, who: guardId, text: line, claims });
   const heard = g.radio.filter(l => (l.heardBy.includes(guardId) || l.from === guardId) && l.kind !== 'code').slice(-5).map(l => l.text);
   // Code's verdict steers the tone. A lie this guard has no way to spot feels like an unknown to him.
   const felt = res.verdicts.map(v => (v.verdict === 'false' && v.factKey && !v.factKey.startsWith('radio:') && !guard.knows.includes(v.factKey) ? 'unknown' : v.verdict));
@@ -64,14 +69,16 @@ export async function playerTurn(g: E.GameState, guardId: string, line: string):
   meter.add({ kind: res.turn.tier === 'sharp' ? 'sharp' : 'guard', ...gv.t });
   return {
     g: res.state,
-    r: { reply: gv.text, tier: res.turn.tier, why: res.turn.why, model: gv.t.model, ms: gv.t.ms, verdicts: res.verdicts, injection: res.injection },
+    r: { reply: gv.text, tier: res.turn.tier, why: res.turn.why, model: gv.written ? 'written' : gv.t.model, ms: gv.t.ms, verdicts: res.verdicts, injection: res.injection },
   };
 }
 
 /** A fake radio call in another unit's voice. */
 export async function fakeCall(g: E.GameState, asUnit: string, text: string) {
   const claims = await extract(g, text, asUnit);
-  return E.sendFake(g, asUnit, text, claims);
+  const r = E.sendFake(g, asUnit, text, claims);
+  if (r.ok) nightLog.push({ kind: 'fake', before: g, who: asUnit, text, claims });
+  return r;
 }
 
 /**
@@ -104,7 +111,7 @@ export async function chiefAsk(g: E.GameState, prev = ''): Promise<string> {
     cover: !!item.factKey?.startsWith('cover:'),
     followUp: (item.tries ?? 0) > 0, lastReason: item.lastReason ?? '', lastAnswer: item.lastAnswer ?? '', prev,
   });
-  meter.add({ kind: 'chief', ...r.t });
+  meter.add({ kind: 'chief', ...r.t, ...(r.written ? { model: 'written' } : {}) });
   return r.text;
 }
 
@@ -123,7 +130,7 @@ export async function chiefAnswer(g: E.GameState, answer: string): Promise<E.Chi
       mode: 'react', contradiction: item.contradiction, evidence, names, others,
       answer: answer || '(silence)', pass: res.pass, reason: res.reason, sleeping: res.sleeping, lockdown: res.lockdown,
     });
-    meter.add({ kind: 'chief', ...r.t });
+    meter.add({ kind: 'chief', ...r.t, ...(r.written ? { model: 'written' } : {}) });
     text = r.text;
   }
   return { ...res, text };

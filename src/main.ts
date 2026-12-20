@@ -5,7 +5,7 @@ import '@fontsource/barlow-semi-condensed/600.css';
 import '@fontsource/barlow-semi-condensed/800.css';
 import '@fontsource/share-tech-mono/400.css';
 import * as E from './engine/index.ts';
-import { playerTurn, fakeCall, chiefAsk, chiefAnswer, meter, claimTags, type Tag } from './game/session.ts';
+import { playerTurn, fakeCall, chiefAsk, chiefAnswer, meter, claimTags, nightLog, resetNight, type Tag } from './game/session.ts';
 import { BASELINE } from './game/cost.ts';
 import { GameAudio } from './game/audio.ts';
 import { HeistMusic } from './game/music.ts';
@@ -43,6 +43,8 @@ let chiefTag: Tag | null = null, chiefReactTag: Tag | null = null;
 
 /** A faint note under a line: the model that wrote it (or read your words) and how long it took. */
 function tagHtml(t: Tag | null | undefined, prefix = '') {
+  // A line the model broke twice is replaced by one the game wrote: say so, never a model tag.
+  if (t?.model === 'written') return '<span class="tag" title="The model reply broke character twice, so the game used a line it wrote.">code</span>';
   return t ? `<span class="tag">${prefix}${esc(t.model)} · ${(t.ms / 1000).toFixed(1)} s</span>` : '';
 }
 const CODE_TAG = '<span class="tag" title="Written by the game\'s code. No model.">code</span>';
@@ -78,7 +80,7 @@ const FILM: Shot[] = [
   { at: 8, x: 3.0, floor: 1, span: 1.45 },
   { at: 10, x: 1.6, floor: 2, span: 1.9, cap: 'They stop strangers. And they repeat everything on the radio.' },
   { at: 16.5, x: 2.4, floor: 2, span: 1.9 },
-  { at: 18.5, x: 2.5, floor: 3, span: 1.35, cap: 'The vault code goes out on that radio. Once.' },
+  { at: 18.5, x: 2.5, floor: 3, span: 1.35, cap: 'The vault code goes out on that radio, up on three.' },
   { at: 22.5, x: 1.45, floor: 3, span: 1.05, cap: 'And the Chief is asleep.' },
   { at: 26, x: 1.45, floor: 3, span: 0.95, cap: "Don't wake him." },
   { at: 29.5, x: 2.5, floor: 2, span: 4.4 },
@@ -90,8 +92,9 @@ const RULES: { h: string; p: string; cam: { x: number; floor: number; span: numb
   { h: 'The job', p: 'Get into the vault on the top floor of Meridian Tower and walk out before morning. Nobody knows who you are, so you talk your way in.', cam: { x: 2.5, floor: 2.3, span: 3.4 } },
   { h: 'The guards', p: 'They stop you and ask who you are. Type your answer. Lies about tonight get caught, so stick to what you know.', cam: { x: 1.5, floor: 1, span: 1.6 } },
   { h: 'The radio', p: "Tell a guard who sent you, who cleared you, or which company you are with, using a name nobody here would know. It goes out on the radio, and guards who hear it let you pass.", cam: { x: 2.0, floor: 2, span: 1.9 } },
-  { h: 'The vault', p: 'The code is read out once, with about {AIR} left on the clock. Catch it, reach the vault on floor 3, ' + (TOUCH ? 'tap Use and type it' : 'press E and type it') + '. Then walk out the lobby.', cam: { x: 2.5, floor: 3, span: 1.4 }, red: true },
-  { h: 'The Chief', p: 'Make the tower suspicious and he wakes up. Then you answer to him.', cam: { x: 1.45, floor: 3, span: 1.1 }, red: true },
+  { h: 'The vault', p: 'The code is read out on floor 3 with about {AIR} left on the clock. Be up there to catch it, reach the vault, ' + (TOUCH ? 'tap Use and type it' : 'press E and type it') + '. Then walk out the lobby. Every guard stops you on the way out.', cam: { x: 2.5, floor: 3, span: 1.4 }, red: true },
+  { h: 'The Chief', p: 'Make the tower suspicious and he wakes up. Then you answer to him, about what he asks.', cam: { x: 1.45, floor: 3, span: 1.1 }, red: true },
+  { h: 'After the night', p: 'Real break ins start this way: a name nobody can check. When the night ends you see how you got in, and your own night again with guards who call back first.', cam: { x: 2.5, floor: 1, span: 3.4 } },
 ];
 
 let demo: Play | null = null;
@@ -318,7 +321,7 @@ function start(cover: Cover) {
   cancelAnimationFrame(rafId);
   meter.calls.length = 0;
   lastSay = null; err = ''; overlay = 'none'; keypad = ''; chiefText = ''; chiefReact = ''; chiefTag = null; chiefReactTag = null; lastHud = ''; portraitFor = '-';
-  play = new Play(seed, cover);
+  play = new Play(seed, cover); resetNight();
   play.touch = TOUCH;
   play.onEvent = (kind) => {
     if (kind === 'stop') { music.sting('stop'); sfx.stinger?.(); renderTalk(); focusSay(); }
@@ -433,6 +436,7 @@ async function say(text: string) {
   try {
     const t0 = Date.now();
     const before = [...play.g.cleared];
+    const before_asked = play.g.asked[guardId] ?? 0;
     const { g: next, r } = await playerTurn(play.g, guardId, text.trim());
     play.g = next;
     const secs = Math.round((Date.now() - t0) / 1000);
@@ -448,6 +452,9 @@ async function say(text: string) {
     const atDoor = !play.g.alarm && guardId === play.doorGuard() && !nowCleared;
     const askAgain = play.g.alarm && !nowCleared && !caught && (play.g.asked[guardId] ?? 0) === 1;
     lastSay = { who: E.guardDisplayName(guard), text: r.reply, tag: { model: r.model, ms: r.ms }, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : atDoor ? `${he} still won't open the vault.` : askAgain ? `${he} wants more before you go anywhere.` : play.g.alarm && nowCleared && !wasCleared ? `${he} lets you go. Everyone on this floor does.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
+    // Small talk after the alarm does not count: he keeps you there until you name your story again.
+    const dodged = play.g.alarm && !nowCleared && !caught && (play.g.asked[guardId] ?? 0) === before_asked;
+    if (dodged && play.convo) { play.convo.answered = false; play.convo.until = play.g.t + 12; play.notice = 'That is not an answer. Name who sent you, or who you are with, again.'; lastSay.meta = `${he} is not letting that go.`; }
     if (askAgain && play.convo) { play.convo.answered = false; play.convo.until = play.g.t + 12; play.notice = 'The alarm is up. Answer again, and keep your story the same.'; }
     if (play.g.alarm && caught && play.convo) { play.convo.answered = false; play.convo.until = play.g.t + 12; play.notice = 'That is not what you told them before. The whole floor heard it.'; }
     if (atDoor && !caught) play.notice = `${guard.name} wants a story first. Say who sent you, who vouched for you, or which company you are with.`;
@@ -567,7 +574,9 @@ function radioPanel() {
       const mut = change ? ` <span class="mut" title="${esc(change)}">changed</span>` : '';
       // Lines that carry your words were read by a model; everything else on air is written by code.
       const read = (l.kind === 'fake' || (l.kind === 'relay' && l.version === 0)) ? claimTags.get(l.claimIds[0] ?? '') : undefined;
-      return `<div class="line ${cls}${bad}">${esc(l.text)}${mut}${read ? tagHtml(read, 'read by ') : CODE_TAG}</div>`;
+      // A code call you were too far away to hear stays a blur.
+      const text = l.kind === 'code' && !l.heardBy.includes('player') ? `${E.guardName(g.world, l.from)}: (the vault code went out on the third floor. You were not there to catch it. It goes out again soon.)` : l.text;
+      return `<div class="line ${cls}${bad}">${esc(text)}${mut}${read ? tagHtml(read, 'read by ') : CODE_TAG}</div>`;
     }).join('') || '<div class="line">Static. Nobody is talking yet.</div>';
   }
   const roots = g.claims.filter(c => c.speaker === 'player' && !c.parentId);
@@ -779,12 +788,39 @@ function end() {
     <div class="kicker">${o === 'win' ? 'HEIST COMPLETE' : 'HEIST FAILED'}</div>
     <h1>${head}</h1>
     <div class="stats">
-      ${o === 'win' ? `<div><b>${mmss(left)}</b>left on the clock</div>` : `<div><b>${mmss(Math.min(E.RUN_SECONDS, g.t))}</b>inside the tower</div>`}<div><b>${g.cleared.length}</b>guards fooled</div><div><b>${longest}</b>radio hops for your story</div>
+      ${o === 'win' ? `<div><b>${mmss(left)}</b>left on the clock</div>` : `<div><b>${mmss(Math.min(E.RUN_SECONDS, g.t))}</b>inside the tower</div>`}<div><b>${g.cleared.length}</b>guards let you pass</div><div><b>${longest}</b>radio hops for your story</div>
     </div>
+    ${debrief(g)}
     <div class="row center"><button class="cta big" id="again">Play again</button></div>
     ${DEBUG ? `<div class="meta">${usd(meter.baseline)} on ${BASELINE.name}, ${saved}% less · median reply ${(meter.medianMs / 1000).toFixed(1)} s · ${models}</div>` : ''}
   </div>`;
   document.getElementById('again')!.onclick = () => { play = null; front(); };
+  document.querySelectorAll<HTMLButtonElement>('.rules button').forEach(b => b.onclick = () => {
+    document.querySelectorAll('.rules button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll<HTMLElement>('.ruleout').forEach(x => x.hidden = x.dataset.rule !== b.dataset.rule);
+  });
+}
+
+/** The debrief: how you got in, then your own night replayed by code under each door rule. */
+function debrief(g: E.GameState): string {
+  const got = E.howYouGotIn(g);
+  if (!got.length || !nightLog.length) return '';
+  const reps = E.DOOR_RULES.map(r => E.replayNight(nightLog, r));
+  const outFor = (r: E.ReplayResult) => {
+    if (r.stopped) return `<p class="verdict stop">Stopped at ${mmss(E.timeLeft(r.stopped.t))} left, by ${esc(r.stopped.who)}.</p>
+      <p>You said: <i>${esc(r.stopped.said)}</i></p><p>${esc(r.stopped.reason)}</p>`;
+    const why = r.stood[0]?.why ?? 'Nobody could check your story.';
+    return `<p class="verdict go">${g.outcome === 'win' ? 'You still get out.' : 'Your story still gets you past them.'}</p><p>${esc(why)}</p>`;
+  };
+  return `<div class="debrief">
+    <div class="kicker">HOW YOU GOT IN</div>
+    ${got.map(x => `<p><b>${esc(x.technique)}.</b> ${esc(x.plain)} ${x.guards} ${x.guards === 1 ? 'guard' : 'guards'} heard it, and nobody on the floor could check it.</p>`).join('')}
+    <p class="small">Real break ins start the same way. In 2023 a caller posing as an employee talked a casino group's IT help desk into a reset, and its systems went down for days.</p>
+    <div class="kicker">NOW TEST A DOOR RULE ON YOUR NIGHT</div>
+    <div class="rules">${reps.map(r => `<button data-rule="${r.rule}" class="${r.rule === 'callback' ? 'on' : ''}">${esc(E.RULE_NAME[r.rule])}</button>`).join('')}</div>
+    ${reps.map(r => `<div class="ruleout" data-rule="${r.rule}" ${r.rule === 'callback' ? '' : 'hidden'}>${outFor(r)}</div>`).join('')}
+    <p class="small">Code runs every line you said again, from the same moment, with guards who follow the rule. Across 149 scripted break ins, 149 get out when guards take their word, 30 when they call back first, and none when no answer means no.</p>
+  </div>`;
 }
 
 front();

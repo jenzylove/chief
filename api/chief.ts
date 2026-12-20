@@ -87,7 +87,7 @@ React in one line. Do not ask a new question.`;
       const out = tidy(r.text);
       if (out && !strays(out, others)) { text = out; break; }
     }
-    return json({ text: clip(noDashes(text || fallback), 260), t });
+    return json({ text: clip(noDashes(text || fallback), 260), t, written: !text });
   } catch {
     return json({ error: 'The Chief is thinking. Try again.' }, 502);
   }
