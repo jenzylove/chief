@@ -22,6 +22,7 @@ export interface Look {
   height: number;        // 0.92 to 1.08 multiplier
   cover?: Cover;         // player only: cleaner carries a cart, tech a toolbox, new hire a lanyard and folder
   deep?: boolean;        // guards with a full persona: gold cap, a visible signature item
+  woman?: boolean;       // guards: drawn as a woman (hair tied back, softer face, fitted jacket)
   item?: string;         // deep guards: their signature item in words (draw something simple that fits, or skip)
 }
 

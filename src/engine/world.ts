@@ -11,6 +11,8 @@ export interface Guard {
   id: string;
   unit: number;
   name: string;
+  /** Drawn as a woman. */
+  woman: boolean;
   floor: Floor;
   room: string;
   patrol: string[];
@@ -79,12 +81,18 @@ export const VAULT_ROOM = 'f3-vault';
 
 // ---------- Content pools ----------
 
-const GUARD_NAMES = [
-  'Big Ray', 'Tiny Lou', 'Marisol', 'Old Pete', 'Deacon', 'Fitz', 'Nadia', 'Sully', 'Bones', 'Gus',
-  'Yolanda', 'Kwame', 'Hector', 'Benny Two Coats', 'Mags', 'Duke', 'Ozzie', 'Prue', 'Tank', 'Lefty',
-  'Chidi', 'Rosa', 'Ike', 'Dot', 'Moose', 'Vik', 'Junie', 'Sarge', 'Pickles', 'Earl',
-  'Ade', 'Tamsin', 'Boyd', 'Flo', 'Rocco', 'Wen', 'Ngozi', 'Stan the Van', 'Cass', 'Beto',
-  'Lulu', 'Ferris', 'Hank', 'Ivo', 'Kit', 'Mo', 'Bash', 'Gloria', 'Zeke', 'Auntie Bisi',
+// Guards go by first name on the radio. Most of the night shift are men; the women are drawn as women.
+const GUARD_NAMES: { name: string; woman: boolean }[] = [
+  { name: 'Ray', woman: false }, { name: 'Lou', woman: false }, { name: 'Pete', woman: false }, { name: 'Deacon', woman: false }, { name: 'Fitz', woman: false },
+  { name: 'Sully', woman: false }, { name: 'Gus', woman: false }, { name: 'Kwame', woman: false }, { name: 'Hector', woman: false }, { name: 'Benny', woman: false },
+  { name: 'Duke', woman: false }, { name: 'Ozzie', woman: false }, { name: 'Tank', woman: false }, { name: 'Lefty', woman: false }, { name: 'Chidi', woman: false },
+  { name: 'Ike', woman: false }, { name: 'Moose', woman: false }, { name: 'Vik', woman: false }, { name: 'Sarge', woman: false }, { name: 'Earl', woman: false },
+  { name: 'Ade', woman: false }, { name: 'Boyd', woman: false }, { name: 'Rocco', woman: false }, { name: 'Wen', woman: false }, { name: 'Stan', woman: false },
+  { name: 'Beto', woman: false }, { name: 'Ferris', woman: false }, { name: 'Hank', woman: false }, { name: 'Ivo', woman: false }, { name: 'Mo', woman: false },
+  { name: 'Bash', woman: false }, { name: 'Zeke', woman: false }, { name: 'Emeka', woman: false }, { name: 'Tomas', woman: false }, { name: 'Dmitri', woman: false },
+  { name: 'Femi', woman: false }, { name: 'Carlos', woman: false }, { name: 'Mick', woman: false }, { name: 'Otis', woman: false }, { name: 'Raul', woman: false },
+  { name: 'Marisol', woman: true }, { name: 'Nadia', woman: true }, { name: 'Yolanda', woman: true }, { name: 'Rosa', woman: true }, { name: 'Gloria', woman: true },
+  { name: 'Ngozi', woman: true }, { name: 'Tamsin', woman: true }, { name: 'Flo', woman: true }, { name: 'Cass', woman: true }, { name: 'Junie', woman: true },
 ];
 
 interface Persona { trait: string; item: string; secret: string; temper: number }
@@ -298,7 +306,7 @@ export function makeWorld(seed: string): World {
       guards.push({
         id: `u${units[idx]}`,
         unit: units[idx],
-        name: names[idx],
+        name: names[idx].name, woman: names[idx].woman,
         floor,
         room,
         patrol: vaultPost ? [VAULT_ROOM] : [room, ...others],

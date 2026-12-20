@@ -43,7 +43,7 @@ export async function playerTurn(g: E.GameState, guardId: string, line: string):
   const heard = g.radio.filter(l => l.heardBy.includes(guardId) || l.from === guardId).slice(-5).map(l => l.text);
   const gv = await post('/api/guard', {
     tier: res.turn.tier, line, injection: res.injection, suspicion: Math.round(res.state.sus.perGuard[guardId] ?? 0), heard,
-    guard: { display: E.guardDisplayName(guard), trait: guard.trait, secret: guard.deep ? guard.secret : undefined, knows: guard.knows.map(k => `${k}: ${g.world.facts[k] ?? ''}`) },
+    guard: { display: E.guardDisplayName(guard), trait: `${guard.woman ? 'a woman, ' : 'a man, '}${guard.trait}`, secret: guard.deep ? guard.secret : undefined, knows: guard.knows.map(k => `${k}: ${g.world.facts[k] ?? ''}`) },
     verdicts: res.verdicts.map(v => ({ claim: `${v.claim.type} ${v.claim.value}`, verdict: v.verdict, reason: v.reason })),
   });
   meter.add({ kind: res.turn.tier === 'sharp' ? 'sharp' : 'guard', ...gv.t });

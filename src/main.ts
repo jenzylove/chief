@@ -28,6 +28,7 @@ const seed = params.get('seed') || new Date().toISOString().slice(0, 10);
 let play: Play | null = null;
 let scene: Scene | null = null;
 let rafId = 0;
+let lastMs = 0;
 let lastSay: { who: string; text: string; meta: string } | null = null;
 let err = '';
 let tab: 'radio' | 'map' = 'radio';
@@ -365,6 +366,7 @@ async function say(text: string) {
   renderTalk();
   try {
     const t0 = Date.now();
+    const before = [...play.g.cleared];
     const { g: next, r } = await playerTurn(play.g, guardId, text.trim());
     play.g = next;
     const secs = Math.round((Date.now() - t0) / 1000);
@@ -373,9 +375,11 @@ async function say(text: string) {
     if (play.convo) play.convo.answered = true;
     if (r.tier === 'sharp') play.sharp.add(guardId); else play.sharp.delete(guardId);
     play.say(guardId, r.reply, r.tier === 'sharp' ? 'sharp' : 'reply');
-    const verdict = r.verdicts.length ? r.verdicts.map(v => `${v.claim.value}: ${v.verdict === 'true' ? 'checks out' : v.verdict === 'false' ? 'false' : 'cannot be checked'}`).join(' · ') : 'no claims';
-    lastSay = { who: E.guardDisplayName(guard), text: r.reply, meta: `${prettyModel(r.model)} · ${(r.ms / 1000).toFixed(1)} s · ${r.tier === 'sharp' ? 'SHARP: ' + r.why.join(', ') : 'easy turn'} · code says: ${verdict}${r.injection ? ' · tried to hack the guard' : ''}` };
-    if (play.g.cleared.includes(guardId)) play.notice = `${guard.name} cleared you. You can go.`;
+    const he = guard.woman ? 'She' : 'He';
+    const wasCleared = before.includes(guardId), nowCleared = play.g.cleared.includes(guardId);
+    const caught = r.verdicts.some(v => v.verdict === 'false');
+    lastMs = r.ms;
+    lastSay = { who: E.guardDisplayName(guard), text: r.reply, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
     if (play.g.chief.awake) wakeUp();
   } catch (e) {
     err = (e as Error).message;
@@ -467,7 +471,7 @@ function renderHud() {
   const html = `
     <div class="timer ${left <= 30 ? 'low' : ''}">${mmss(left)}</div>
     <div class="sleep ${calm <= 0.3 || g.chief.awake ? 'hot' : ''}"><div class="sleeplabel">${g.chief.awake ? 'THE CHIEF IS AWAKE' : calm > 0.6 ? 'Chief: fast asleep' : calm > 0.3 ? 'Chief: stirring' : 'Chief: about to wake'}</div><div class="sleepbar"><i style="width:${Math.round(calm * 100)}%"></i></div></div>
-    <div class="cost" title="Same tokens priced at ${BASELINE.name}"><b>${usd(meter.actual)}</b> on Fireworks${meter.calls.length ? ` · ${saved}% under ${BASELINE.name}` : ''}</div>`;
+    <div class="cost" title="Same tokens priced at ${BASELINE.name}"><b>${usd(meter.actual)}</b> on Fireworks${meter.calls.length ? ` · ${saved}% under ${BASELINE.name}<br>last reply ${(lastMs / 1000).toFixed(1)} s` : ''}</div>`;
   if (html !== lastHud) { document.getElementById('hud')!.innerHTML = html; lastHud = html; }
   const banner = c && c.stop && !c.answered ? `<b class="stop">${esc(E.getGuard(g.world, c.guard)!.name)} stopped you. Answer in ${Math.max(0, c.until - g.t)} s</b>` : g.knowsCode && !g.looted ? `<span>VAULT CODE</span><b class="code">${g.world.vault.code.split('').join(' ')}</b>` : '';
   const bn = document.getElementById('banner')!;
@@ -512,7 +516,7 @@ function renderTalk() {
   const gu = c ? E.getGuard(g.world, c.guard)! : null;
   const who = document.getElementById('who')!, line = document.getElementById('sayline')!, meta = document.getElementById('meta')!;
   if (gu) {
-    who.innerHTML = `${esc(E.guardDisplayName(gu))} <span class="trait">${esc(gu.trait)}</span>${E.heardStory(g, gu.id) ? ' <span class="tag">heard your story</span>' : ''}${g.cleared.includes(gu.id) ? ' <span class="tag ok">cleared you</span>' : ''}`;
+    who.innerHTML = `${esc(gu.name)} <span class="trait">Unit ${gu.unit}, night security</span>`;
     line.innerHTML = play.busy ? '<span class="dots">...</span>' : lastSay && lastSay.who === E.guardDisplayName(gu) ? esc(lastSay.text) : esc(c!.opener || 'He is listening.');
     meta.textContent = !play.busy && lastSay && lastSay.who === E.guardDisplayName(gu) ? lastSay.meta : '';
   } else {
