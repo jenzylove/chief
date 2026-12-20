@@ -252,35 +252,24 @@ function badgeText(world: World, f: Floor): string {
   return rule === 'none' ? `${where} needs no badge.` : `${where} needs a ${rule} badge.`;
 }
 
-/** What each cover can truthfully say tonight. */
+/** What each cover can truthfully say tonight: at most two short lines, the facts the player needs most. */
 export function coverSheet(world: World, cover: 'cleaner' | 'tech' | 'newhire'): string[] {
   const manager = world.staff.find(p => p.role === 'Building Manager')!;
-  const tenant = manager.company;
   if (cover === 'cleaner')
     return [
-      `You are ${world.cleanerTonight.name}, tonight's booked cleaner.`,
-      `Your agency is ${world.cleanerTonight.agency}.`,
+      `You are ${world.cleanerTonight.name}, booked tonight by ${world.cleanerTonight.agency}.`,
       `${badgeText(world, 2)} ${badgeText(world, 3)}`,
     ];
   if (cover === 'tech') {
     const co = world.facts['elevator:company'];
-    const day = tonight(world);
-    if (world.maintenance.elevator === day)
-      return [
-        `You work for ${co}. The lift job is booked for tonight.`,
-        `Tonight is ${day}.`,
-        badgeText(world, 3),
-      ];
-    return [
-      `You work for ${co}. Your work order says ${world.maintenance.elevator}, and tonight is ${day}.`,
-      `The guards downstairs know the lift is not due tonight. Say you came to fix it and they catch you, so give them another reason.`,
-      badgeText(world, 3),
-    ];
+    if (world.maintenance.elevator === tonight(world))
+      return [`You work for ${co}.`, 'The lift job is booked for tonight.'];
+    return [`You work for ${co}.`, "The lift job is not booked tonight, so don't say you came to fix it."];
   }
+  const nights = world.staff.filter(p => p.shift === 'night' && !p.onVacation).map(p => p.name);
   return [
-    `The tenant is ${tenant}. ${manager.name} is the Building Manager.`,
-    `On leave: ${world.staff.filter(p => p.onVacation).map(p => p.name).join(', ')}.`,
-    `Staff on nights: ${world.staff.filter(p => p.shift === 'night' && !p.onVacation).map(p => p.name).join(', ') || 'none'}.`,
+    `The tenant is ${manager.company}. ${manager.name} is the Building Manager.`,
+    `On leave: ${world.staff.filter(p => p.onVacation).map(p => p.name).join(', ')}.${nights.length ? ` On nights: ${nights.join(', ')}.` : ''}`,
   ];
 }
 

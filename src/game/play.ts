@@ -82,7 +82,15 @@ export class Play {
   frozen = false;                // overlays (keypad, Chief, fake call) freeze the clock and movement
   busy = false;                  // a model call is in flight
   notice = '';
-  onEvent: (kind: 'stop' | 'snub' | 'code' | 'step' | 'climb' | 'blocked' | 'wake', info?: string) => void = () => {};
+  onEvent: (kind: 'stop' | 'snub' | 'code' | 'step' | 'climb' | 'blocked' | 'wake' | 'vault-enter', info?: string) => void = () => {};
+  /** The guard the objective arrow is locked on, for which goal, and the floor he was on when picked. */
+  markTarget: { goal: string; id: string; floor: Floor } | null = null;
+  /** Real second until which each guard will not stop you again (after he talked to you). */
+  quietUntil = new Map<string, number>();
+  /** Real second the last conversation closed. */
+  lastConvoEnd = -Infinity;
+  /** The player has walked into the vault room at least once (for the one shot 'vault-enter' event). */
+  vaultEntered = false;
 
   alias: string;
   /** Last line each speaker said in a conversation (real seconds), for who is talking. */
@@ -169,32 +177,70 @@ export class Play {
     const g = this.g, door = this.doorGuard();
     const dg = E.getGuard(g.world, door)!;
     const p = E.pronouns(dg);
+    const inVault = this.inVaultRoom();
+    const vx = E.roomById(g.world, E.VAULT_ROOM)!.x + 0.5;
+    const goVault = this.you.floor === 3 ? `Go into the vault, ${this.you.x < vx ? 'to your right' : 'to your left'} on this floor.` : 'Go to the vault on the third floor. The stairs are on the right.';
+    const air = E.clockAt(g.world.vault.airAtSecond);
     return [
       { text: 'Talk to a guard and tell them who you are.', done: g.heldUp > 0 },
       { text: 'Plant a story. Tell a guard something nobody in the building could know is false.', done: this.storyOnAir() },
-      { text: `Catch the vault code on the radio (around ${E.clockAt(g.world.vault.airAtSecond)} left).`, done: g.knowsCode },
-      { text: `Get past ${dg.name} at the vault door. ${p.he[0].toUpperCase() + p.he.slice(1)} has to hear your story first.`, done: g.cleared.includes(door) || g.looted },
-      { text: 'Open the vault on the third floor. Press E at the keypad.', done: g.looted },
+      { text: inVault ? `Wait here for the vault code on the radio. Around ${air} left.` : `Catch the vault code on the radio (around ${air} left).`, done: g.knowsCode },
+      { text: g.knowsCode && this.you.floor !== 3 ? goVault : `Get past ${dg.name} at the vault door. ${p.he[0].toUpperCase() + p.he.slice(1)} has to hear your story first.`, done: g.cleared.includes(door) || g.looted || inVault },
+      { text: inVault ? 'Open the vault. Press E at the keypad.' : goVault, done: g.looted },
       { text: 'Walk out through the lobby.', done: g.outcome === 'win' },
     ];
   }
 
+  /** The player stands in the vault room. */
+  inVaultRoom(): boolean { return this.g.playerRoom === E.VAULT_ROOM && this.you.floor === 3; }
+
+  /** The objective arrow. Hidden while talking, after the end, and when the target is right next to you. */
   marker(): MarkerView | null {
-    const o = this.objectives(), g = this.g;
-    const vault = E.roomById(g.world, E.VAULT_ROOM)!;
-    if (g.looted) return { x: 0.5, floor: 1, label: 'EXIT' };
-    if (!o[0].done || !o[1].done) {
-      const id = this.closestGuardAnywhere();
-      if (id) { const b = this.guards.get(id)!; const n = E.getGuard(g.world, id)!.name; return { x: b.x, floor: b.floor, label: o[0].done ? `Tell ${n} a story` : `Talk to ${n}` }; }
-      return null;
-    }
-    if (!o[3].done) { const b = this.guards.get(this.doorGuard())!; return { x: b.x, floor: b.floor, label: `${E.getGuard(g.world, this.doorGuard())!.name}, vault door` }; }
-    return { x: vault.x + 0.7, floor: 3, label: g.knowsCode ? 'Keypad' : 'Vault' };
+    if (this.convo || this.g.outcome) return null;
+    const m = this.markerTarget();
+    if (!m) return null;
+    if (m.floor === this.you.floor && Math.abs(m.x - this.you.x) < 0.4) return null;
+    return m;
   }
 
-  closestGuardAnywhere(): string | null {
+  /** Where the arrow points: one guard kept until his goal is done, or a place (the stairs, the keypad, the exit). */
+  markerTarget(): MarkerView | null {
+    const o = this.objectives(), g = this.g;
+    const vault = E.roomById(g.world, E.VAULT_ROOM)!;
+    const stairs = (to: Floor): MarkerView => ({ x: 4.6, floor: this.you.floor, label: to === 1 ? 'Down to the lobby' : `Up to floor ${to}`, kind: 'place' });
+    if (g.looted) { this.markTarget = null; return this.you.floor !== 1 ? stairs(1) : { x: 0.5, floor: 1, label: 'Exit', kind: 'place' }; }
+    if (!o[0].done || !o[1].done) {
+      const goal = o[0].done ? 'story' : 'talk';
+      const id = this.stickyGuard(goal, gid => !g.cleared.includes(gid) && (goal === 'talk' || !E.heardStory(g, gid)));
+      if (!id) return null;
+      const b = this.guards.get(id)!, n = E.getGuard(g.world, id)!.name;
+      return { x: b.x, floor: b.floor, label: goal === 'story' ? `Tell ${n} a story` : `Talk to ${n}`, kind: 'person', id };
+    }
+    this.markTarget = null;
+    if (this.you.floor !== 3) return stairs(3);
+    if (!o[3].done) {
+      const id = this.doorGuard(), b = this.guards.get(id)!;
+      return { x: b.x, floor: b.floor, label: `${E.getGuard(g.world, id)!.name}, vault door`, kind: 'person', id };
+    }
+    // in the vault room the keypad itself glows and the E hint says what to do
+    if (this.inVaultRoom()) return null;
+    return { x: vault.x + 0.88, floor: 3, label: g.knowsCode ? 'Keypad' : 'Vault', kind: 'keypad' };
+  }
+
+  /** One guard for a goal, kept until the goal changes, he no longer fits, leaves his floor or walks into a staff only room. */
+  stickyGuard(goal: string, ok: (id: string) => boolean): string | null {
+    const m = this.markTarget;
+    if (m && m.goal === goal) {
+      const b = this.guards.get(m.id);
+      if (b && ok(m.id) && b.floor === m.floor && !this.roomAt(b.x, b.floor).restricted) return m.id;
+    }
     let best: string | null = null, d = Infinity;
-    for (const [id, b] of this.guards) { const dd = Math.abs(b.x - this.you.x) + Math.abs(b.floor - this.you.floor) * 3; if (dd < d && !this.g.cleared.includes(id)) { d = dd; best = id; } }
+    for (const [id, b] of this.guards) {
+      if (!ok(id) || b.climbing || this.roomAt(b.x, b.floor).restricted) continue;
+      const dd = Math.abs(b.x - this.you.x) + Math.abs(b.floor - this.you.floor) * 3;
+      if (dd < d) { d = dd; best = id; }
+    }
+    this.markTarget = best ? { goal, id: best, floor: this.guards.get(best)!.floor } : null;
     return best;
   }
 
@@ -266,8 +312,17 @@ export class Play {
   closeConvo() {
     if (!this.convo) return;
     if (this.convo.stop && !this.convo.answered) return; // you must answer a stop
+    this.endConvo(6);
+  }
+
+  /** A conversation is over: that guard stays quiet for 30 s, and in the vault room nobody new stops you for 8 s. */
+  private endConvo(grace: number) {
+    const c = this.convo;
+    if (!c) return;
     this.convo = null;
-    this.graceUntil = this.now + 6;
+    this.quietUntil.set(c.guard, this.now + 30);
+    this.lastConvoEnd = this.now;
+    this.graceUntil = this.now + (this.inVaultRoom() ? Math.max(grace, 8) : grace);
   }
 
   say(who: string, text: string, kind: BubbleKind) {
@@ -319,7 +374,7 @@ export class Play {
     const c = this.convo;
     if (c && c.stop && !c.answered && this.g.t >= c.until) {
       const id = c.guard;
-      this.convo = null; this.graceUntil = this.now + 4;
+      this.endConvo(4);
       const wasAwake = this.g.chief.awake;
       const r = E.snub(this.g, id);
       this.g = r.state;
@@ -358,13 +413,14 @@ export class Play {
         this.notice = r.reason;
         const blocker = E.guardsInRoom(this.g, to.id).find(x => !this.g.cleared.includes(x.id));
         this.g = r.state;
-        if (blocker && !this.convo) this.openConvo(blocker.id, true, 'Vault is closed tonight. Who cleared you to be up here?');
+        if (blocker && !this.convo && !this.quiet(blocker.id)) this.openConvo(blocker.id, true, 'Vault is closed tonight. Who cleared you to be up here?');
         this.onEvent('blocked');
         return;
       }
       this.g = r.state;
       if (r.reason) this.notice = r.reason;
       if (r.state.outcome) return;
+      if (to.id === E.VAULT_ROOM && !this.vaultEntered) { this.vaultEntered = true; this.onEvent('vault-enter'); }
     }
     y.x = nx;
     this.onEvent('step');
@@ -433,8 +489,10 @@ export class Play {
   checkStops() {
     if (this.convo || this.now < this.graceUntil || this.you.climbing) return;
     const here = this.roomAt(this.you.x, this.you.floor);
+    // in the vault room you get time at the keypad: no new stop within 8 s of the last talk
+    if (here.id === E.VAULT_ROOM && this.now - this.lastConvoEnd < 8) return;
     for (const gu of this.g.world.guards) {
-      if (this.g.cleared.includes(gu.id) || this.checked.has(gu.id)) continue;
+      if (this.g.cleared.includes(gu.id) || this.checked.has(gu.id) || this.quiet(gu.id)) continue;
       if (!this.near(gu.id)) continue;
       // He already heard good things about you on the radio: a nod, no stop.
       if (!here.restricted && E.heardStory(this.g, gu.id)) { this.checked.add(gu.id); this.nod(gu.id); continue; }
@@ -445,6 +503,9 @@ export class Play {
       return;
     }
   }
+
+  /** He talked to you in the last 30 s and will not stop you again yet. */
+  quiet(id: string): boolean { return (this.quietUntil.get(id) ?? -Infinity) > this.now; }
 
   /** One short nod from a guard who heard your story: at most one every NOD_GAP seconds, only close by, never during a stop. */
   nod(id: string): boolean {
@@ -501,7 +562,7 @@ export class Play {
     const chiefRoom = E.roomById(g.world, 'f3-chief')!;
     actors.push({ id: 'chief', x: chiefRoom.x + 0.45, floor: 3, facing: 1, pose: g.chief.awake ? 'alarm' : 'sleep', look: CHIEF_LOOK, label: 'CHIEF', name: 'The Chief', sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false });
     return {
-      g, actors, bubbles: this.bubbles, trails: this.trails, marker: overview ? null : this.marker(), hint: overview ? null : this.hint(),
+      g, actors, bubbles: g.outcome ? [] : this.bubbles, trails: this.trails, marker: overview || g.outcome ? null : this.marker(), hint: overview || g.outcome ? null : this.hint(), ended: !!g.outcome,
       focus: 'you', overview, chiefCalm: Math.max(0, 1 - g.sus.building / 70), chiefAwake: g.chief.awake, vaultOpen: g.looted,
       alarm: g.chief.awake || g.outcome === 'caught', t: this.now,
     };

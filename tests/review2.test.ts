@@ -291,7 +291,7 @@ describe('10. the elevator tech sheet', () => {
       const w = E.makeWorld(s);
       const sheet = E.coverSheet(w, 'tech').join(' ');
       expect(sheet).not.toMatch(/[\u2014\u2013]| - |-/);
-      if (w.maintenance.elevator !== E.tonight(w)) expect(sheet).toContain('not due tonight');
+      if (w.maintenance.elevator !== E.tonight(w)) expect(sheet).toContain('not booked tonight');
       else expect(sheet).toContain('booked for tonight');
     }
   });

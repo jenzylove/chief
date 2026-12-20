@@ -193,3 +193,36 @@ button.cta.big { font-size: 34px; padding: 12px 70px; margin-top: 6px; }
 .game:has(.dialog.live) .toast { bottom: 200px; }
 .walkie:not(.open) .wscreen { max-height: 74px; }
 .toast { max-width: min(540px, 56vw); }
+
+/* ---------- Pass 3: red for danger, gold only as accent ---------- */
+.logo span { color: var(--alarm); text-shadow: 0 6px 0 #000, 0 0 50px rgba(255,59,59,.45); }
+.titlecard .kicker { color: var(--lamp); }
+.titlecard .credit { position: static; transform: none; margin-top: 18px; }
+
+.shade.center { background: radial-gradient(ellipse at 50% 50%, rgba(4,6,12,.86) 0%, rgba(4,6,12,.6) 40%, rgba(4,6,12,.15) 75%); }
+.rule { left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(640px, 88vw); text-align: center; justify-items: center; padding: 34px 40px 30px; background: linear-gradient(rgba(10,14,26,.88), rgba(6,8,16,.92)); border: 1px solid rgba(255,255,255,.08); border-radius: 18px; box-shadow: 0 30px 90px rgba(0,0,0,.65); animation: cardin .45s ease-out both; }
+@keyframes cardin { from { opacity: 0; transform: translate(-50%, -46%) scale(.97); } to { opacity: 1; transform: translate(-50%, -50%); } }
+.rule .kicker { color: var(--lamp); }
+.rule h2 { color: var(--ink); }
+.rule h2.red { color: var(--alarm); text-shadow: 0 4px 0 #000, 0 0 30px rgba(255,59,59,.35); }
+.rule p { font-size: clamp(20px, 1.6vw, 25px); }
+.rule .dots { display: flex; gap: 6px; } .rule .dots i { width: 26px; height: 5px; border-radius: 3px; background: #2c3858; } .rule .dots i.on { background: var(--alarm); } .rule .dots i.done { background: #6b2a2e; }
+.rulefoot { justify-content: center; margin-top: 4px; }
+
+.select h2 { margin-bottom: 8px; }
+.cards { gap: 26px; }
+.cover { padding: 18px 18px 22px; gap: 6px; background: linear-gradient(rgba(14,19,36,.75), rgba(6,9,18,.9)); border-color: rgba(255,255,255,.07); }
+.cover canvas { width: 260px; height: 260px; }
+.cover:hover:not(.on) { border-color: rgba(255,59,59,.45); transform: translateY(-3px); }
+.cover.on { border-color: var(--alarm); box-shadow: 0 0 0 4px rgba(255,59,59,.14), 0 24px 70px rgba(0,0,0,.6); }
+.cover.on .alias { color: var(--ink); }
+.cover .alias { font-size: 34px; }
+.cover .role { color: var(--lamp); }
+
+.intro { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -42%); width: min(520px, 86vw); text-align: center; padding: 26px 32px; background: rgba(6,8,16,.9); border: 1px solid rgba(255,59,59,.35); border-radius: 16px; box-shadow: 0 30px 90px rgba(0,0,0,.6); opacity: 0; pointer-events: none; transition: opacity .5s, transform .5s; }
+.intro.on { opacity: 1; transform: translate(-50%, -50%); }
+.intro .kicker { color: var(--alarm); }
+.intro h3 { margin: 6px 0 0; font: 400 46px/1 var(--display); text-transform: uppercase; }
+.introrole { font: 14px var(--mono); color: var(--lamp); letter-spacing: .12em; text-transform: uppercase; margin-bottom: 10px; }
+.intro p { margin: 4px 0; font-size: 18px; font-weight: 600; color: #dfe4ef; }
+.introkeys { margin-top: 12px; font: 13px var(--mono); color: var(--dim); letter-spacing: .06em; }

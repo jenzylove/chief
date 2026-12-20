@@ -75,12 +75,12 @@ const FILM: Shot[] = [
 const FILM_END = FILM[FILM.length - 1].at;
 const ease = (k: number) => k * k * (3 - 2 * k);
 
-const RULES: { h: string; p: string }[] = [
-  { h: 'You', p: "A stranger inside Meridian Tower at 3 AM. Pick a cover and walk in like you belong." },
-  { h: 'The guards', p: 'They stop you and ask who you are. Type your answer. Lies about tonight get caught, so stick to what you know.' },
-  { h: 'The radio', p: "Tell one guard a story he can't check. He repeats it on the radio, and guards who hear it let you pass." },
-  { h: 'The vault', p: 'The code is read out once, with about {AIR} left on the clock. Catch it, reach the vault on floor 3, press E and type it. Then walk out the lobby.' },
-  { h: 'The Chief', p: 'Make the tower suspicious and he wakes up. Then you answer to him.' },
+const RULES: { h: string; p: string; cam: { x: number; floor: number; span: number }; red?: boolean }[] = [
+  { h: 'You', p: "A stranger inside Meridian Tower at 3 AM. Pick a cover and walk in like you belong.", cam: { x: 0.6, floor: 1, span: 1.7 } },
+  { h: 'The guards', p: 'They stop you and ask who you are. Type your answer. Lies about tonight get caught, so stick to what you know.', cam: { x: 1.5, floor: 1, span: 1.6 } },
+  { h: 'The radio', p: "Tell one guard a story he can't check. He repeats it on the radio, and guards who hear it let you pass.", cam: { x: 2.0, floor: 2, span: 1.9 } },
+  { h: 'The vault', p: 'The code is read out once, with about {AIR} left on the clock. Catch it, reach the vault on floor 3, press E and type it. Then walk out the lobby.', cam: { x: 2.5, floor: 3, span: 1.4 }, red: true },
+  { h: 'The Chief', p: 'Make the tower suspicious and he wakes up. Then you answer to him.', cam: { x: 1.45, floor: 3, span: 1.1 }, red: true },
 ];
 
 let demo: Play | null = null;
@@ -115,7 +115,8 @@ function frontView() {
   } else {
     // Title, rules and role: a slow drift across the whole tower.
     const t = performance.now() / 1000;
-    v.camera = { x: 2.5 + Math.sin(t * 0.07) * 0.35, floor: 2.05, span: phase === 'role' ? 4.6 : 4.0 };
+    const rc = phase === 'rules' ? RULES[ruleI].cam : null;
+    v.camera = rc ? { x: rc.x + Math.sin(t * 0.25) * 0.08, floor: rc.floor, span: rc.span } : { x: 2.5 + Math.sin(t * 0.07) * 0.35, floor: 2.05, span: phase === 'role' ? 4.6 : 4.0 };
     v.letterbox = 0;
   }
   return v;
@@ -165,8 +166,8 @@ async function title() {
     <div class="titlecard">
       <div class="kicker">A HEIST IN ONE NIGHT</div>
       <h1 class="logo">DON'T WAKE<br><span>THE CHIEF</span></h1>
+      <div class="credit">Every guard is voiced live on Fireworks</div>
     </div>
-    <div class="credit">Every guard is voiced live on Fireworks</div>
     <div class="loader" id="loader">
       <div class="loadbar"><i id="loadfill"></i></div>
       <div class="loadtext" id="loadtext">Loading</div>
@@ -203,7 +204,7 @@ function rules() {
   if (phase === 'rules') return;
   phase = 'rules'; setCaption('');
   music.sting('briefing');
-  document.getElementById('shade')!.className = 'shade side';
+  document.getElementById('shade')!.className = 'shade center';
   renderRule();
 }
 
@@ -213,10 +214,10 @@ function renderRule() {
   document.getElementById('layer')!.innerHTML = `
     <div class="rule" id="rule">
       <div class="kicker">HOW THE NIGHT WORKS · ${ruleI + 1} OF ${RULES.length}</div>
-      <h2>${esc(r.h)}</h2>
+      <h2 class="${r.red ? 'red' : ''}">${esc(r.h)}</h2>
       <p>${esc(r.p.replace('{AIR}', air))}</p>
+      <div class="dots">${RULES.map((_, i) => `<i class="${i === ruleI ? 'on' : i < ruleI ? 'done' : ''}"></i>`).join('')}</div>
       <div class="rulefoot">
-        <div class="dots">${RULES.map((_, i) => `<i class="${i === ruleI ? 'on' : i < ruleI ? 'done' : ''}"></i>`).join('')}</div>
         <button class="ghost" id="ruleskip">Skip</button>
         <button class="cta" id="rulenext">${ruleI === RULES.length - 1 ? 'Choose your role' : 'Next'}</button>
       </div>
@@ -232,23 +233,18 @@ function role() {
   phase = 'role';
   document.getElementById('shade')!.className = 'shade dim';
   const covers: Cover[] = ['cleaner', 'tech', 'newhire'];
-  const w = demo!.g.world;
   document.getElementById('layer')!.innerHTML = `
     <div class="select">
       <div class="kicker">CHOOSE YOUR ROLE</div>
       <h2>Who are you tonight?</h2>
       <div class="cards">${covers.map((c, i) => `
         <button class="cover ${c === chosen ? 'on' : ''}" data-cover="${c}">
-          <span class="num">${i + 1}</span>
           <canvas class="pose" data-look="${c}" width="300" height="300"></canvas>
           <div class="alias">${esc(COVERS[c].alias)}</div>
           <div class="role">${esc(COVERS[c].role)}</div>
-          <div class="line">${esc(COVERS[c].line)}</div>
-          <div class="knows"><b>True tonight, and you know it</b>${E.coverSheet(w, c).map(x => `<div>${esc(x)}</div>`).join('')}</div>
         </button>`).join('')}
       </div>
       <button class="cta big" id="play">Play</button>
-      <div class="keys">A D walk · W S stairs · E talk and use · R spare radio · L radio log · Tab whole tower</div>
     </div>`;
   app.querySelectorAll<HTMLButtonElement>('[data-cover]').forEach(b => b.onclick = () => pick(b.dataset.cover as Cover));
   document.getElementById('play')!.onclick = () => start(chosen);
@@ -299,6 +295,11 @@ function start(cover: Cover) {
     if (kind === 'blocked') { renderTalk(); focusSay(); }
     if (kind === 'snub') { sfx.squelch?.(); renderTalk(); }
     if (kind === 'climb') sfx.footstep?.();
+    if (kind === 'vault-enter') {
+      const el = document.getElementById('intro'); if (!el) return;
+      el.innerHTML = `<div class="kicker">THE VAULT</div><h3>Press E at the keypad</h3><p>${play!.g.knowsCode ? 'Type the code you heard on the radio.' : 'The code has not aired yet. Wait here and listen to the radio.'}</p>`;
+      el.classList.add('on'); setTimeout(() => el.classList.remove('on'), 5000);
+    }
   };
   cancelAnimationFrame(rafId); demo = null;
   walkieOpen = false; toastText = '';
@@ -319,12 +320,17 @@ function start(cover: Cover) {
       </div>
     </div>
     <div class="toast" id="toast"></div>
+    <div class="intro" id="intro"></div>
     <div class="keys inplay">A D walk · W S stairs · E talk and use · R spare radio · L radio · Tab whole tower</div>
     <div id="overlay"></div>
   </div>`;
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
   runScene(canvas, () => { const v = play!.view(overview); if (!overview) v.span = 2.15; return v; }, dt => frameTick(dt));
   document.getElementById('wkey')!.onclick = () => toggleWalkie();
+  const intro = document.getElementById('intro')!;
+  intro.innerHTML = `<div class="kicker">YOUR COVER</div><h3>${esc(COVERS[cover].alias)}</h3><div class="introrole">${esc(COVERS[cover].role)}</div>${E.coverSheet(play.g.world, cover).map(x => `<p>${esc(x)}</p>`).join('')}<div class="introkeys">A D walk · W S stairs · E talk · L radio</div>`;
+  intro.classList.add('on');
+  setTimeout(() => intro.classList.remove('on'), 7000);
   canvas.addEventListener('click', e => {
     if (!play || !scene || overlay !== 'none') return;
     const r = canvas.getBoundingClientRect(); const h = scene.hit(e.clientX - r.left, e.clientY - r.top);
@@ -332,6 +338,9 @@ function start(cover: Cover) {
     if (h.kind === 'actor' && h.id !== 'you' && h.id !== 'chief') {
       if (play.near(h.id)) { play.openConvo(h.id, false); renderTalk(); focusSay(); }
       else { const b = play.guards.get(h.id)!; play.walkTowards(b.x, b.floor); }
+    } else if (h.kind === 'keypad') {
+      if (play.inVaultRoom() && !play.convo) { overlay = 'keypad'; keypad = ''; renderOverlay(); }
+      else { const vr = E.roomById(play.g.world, E.VAULT_ROOM)!; play.walkTowards(vr.x + 0.5, 3); }
     } else if (h.kind === 'room') play.walkTowards(h.x, h.floor);
   });
   app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(el => el.onclick = () => { tab = el.dataset.tab as typeof tab; renderSide(); });

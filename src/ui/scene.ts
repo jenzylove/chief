@@ -655,6 +655,7 @@ export class Scene implements SceneAPI {
   private mouse: { x: number; y: number } | null = null;
   private sprites = new Map<string, HTMLCanvasElement>();
   private tmpB = document.createElement('canvas');
+  private tmpR = document.createElement('canvas');
   private wrapCache = new Map<string, string[]>();
   private lastFocusFloor = 1;
   private v: ViewState | null = null;
@@ -896,8 +897,9 @@ export class Scene implements SceneAPI {
     this.placed = [];
     const settled = Math.abs(this.cam.s - tgt.s) / tgt.s < 0.002;
     // draw order on a floor: guards, then the Chief and his desk (so nobody hides him), then the guard
-    // you talk to, then you
-    const rank = (a: ActorView) => a.id === v.focus ? 3 : a.selected ? 2 : (a.id === 'chief' || a.look.kind === 'chief') ? 1 : 0;
+    // you talk to, then you (always in front of every guard, so a crowd never hides you)
+    const isYou = (a: ActorView) => a.id === 'you' || a.look.kind === 'player';
+    const rank = (a: ActorView) => isYou(a) || a.id === v.focus ? 3 : a.selected ? 2 : (a.id === 'chief' || a.look.kind === 'chief') ? 1 : 0;
     const sorted = [...v.actors].sort((a, b) => (b.floor - a.floor) || rank(a) - rank(b) || a.x - b.x);
     for (const a of sorted) {
       const px = this.sx(a.x * RW), py = this.sy(footY(a.floor));
@@ -921,16 +923,25 @@ export class Scene implements SceneAPI {
     this.liveLights(v);
     ctx.globalCompositeOperation = 'source-over';
     if (v.alarm) this.alarmPulse(v);
+    // a thin green rim on the player, drawn over the shadows, so you can always find yourself
+    const yp = this.placed.find(p => p.a.id === 'you');
+    if (yp && !v.camera) this.rim(yp, t, settled, RADIO, 0.5);
 
-    // over the world: trails, tags, Zs, bubbles, marker, hint
-    for (const tr of v.trails) this.trail(tr.from, tr.to, tr.age, tr.bad, false);
-    this.lastTagFont = '';
-    const named = this.nameGuard(v);
-    for (const p of this.placed) this.tags(p, v, named);
+    // over the world: trails, tags, Zs, bubbles, marker, hint. None of it once the run has ended.
+    const ended = !!v.ended || !!v.g?.outcome;
+    if (!ended) {
+      for (const tr of v.trails) this.trail(tr.from, tr.to, tr.age, tr.bad, false);
+      this.lastTagFont = '';
+      const named = this.nameGuard(v);
+      for (const p of this.placed) this.tags(p, v, named);
+    }
     this.chiefZs(v);
-    this.marker(v);
-    this.hint(v);
-    this.bubbles(v);
+    if (!ended) {
+      this.keypadCue(v);
+      this.marker(v);
+      this.hint(v);
+      this.bubbles(v);
+    }
     ctx.drawImage(this.vignette!, 0, 0, W, H);
     if (!v.overview && !v.camera) this.minimap(v);
     if (v.letterbox && v.letterbox > 0) {
@@ -1022,6 +1033,55 @@ export class Scene implements SceneAPI {
     const d = 2.2;
     for (const [dx, dy] of [[-d, 0], [d, 0], [0, -d], [0, d], [-d * 0.7, -d * 0.7], [d * 0.7, -d * 0.7], [-d * 0.7, d * 0.7], [d * 0.7, d * 0.7]]) c.drawImage(B, x + dx, y + dy, w, hh);
     c.drawImage(sp.c, x, y, w, hh);
+  }
+
+  /** Only the outline of an actor (no body), in a colour, so it shows over the shadow layer. */
+  private rim(p: Placed, t: number, settled: boolean, col: string, alpha: number) {
+    const sp = this.sprite4(p.a, p.h, t, settled);
+    if (!sp) { this.glowAt(p.sx, p.sy - p.h * 0.5, p.h * 0.5, col, 0.12); return; }
+    const d = 1.7 / sp.k, pad = Math.ceil(d) + 2;
+    const R = this.tmpR, W = sp.c.width + pad * 2, H = sp.c.height + pad * 2;
+    if (R.width !== W || R.height !== H) { R.width = W; R.height = H; }
+    const rc = R.getContext('2d')!;
+    rc.globalCompositeOperation = 'source-over'; rc.clearRect(0, 0, W, H);
+    for (const [dx, dy] of [[-d, 0], [d, 0], [0, -d], [0, d], [-d * 0.7, -d * 0.7], [d * 0.7, -d * 0.7], [-d * 0.7, d * 0.7], [d * 0.7, d * 0.7]]) rc.drawImage(sp.c, pad + dx, pad + dy);
+    rc.globalCompositeOperation = 'source-in'; rc.fillStyle = col; rc.fillRect(0, 0, W, H);
+    rc.globalCompositeOperation = 'destination-out'; rc.drawImage(sp.c, pad, pad);
+    rc.globalCompositeOperation = 'source-over';
+    const c = this.ctx;
+    c.save(); c.globalAlpha = alpha;
+    c.drawImage(R, p.sx - (sp.ox + pad) * sp.k, p.sy - (sp.oy + pad) * sp.k, W * sp.k, H * sp.k);
+    c.restore();
+  }
+
+  /** The vault room the player is standing in, or null. */
+  private vaultRoomIfIn(v: ViewState): E.Room | null {
+    const vr = this.rooms.find(r => r.id === (v.g?.world?.vault?.roomId ?? 'f3-vault')) ?? this.rooms.find(r => r.id === 'f3-vault');
+    const you = v.actors.find(a => a.id === 'you');
+    if (!vr || !you || v.vaultOpen || v.g?.looted) return null;
+    if (v.g?.playerRoom !== vr.id || you.floor !== vr.floor) return null;
+    return vr;
+  }
+
+  /** In the vault room: the keypad pulses green with a KEYPAD label over it. */
+  private keypadCue(v: ViewState) {
+    const vr = this.vaultRoomIfIn(v);
+    if (!vr) return;
+    const c = this.ctx, s = this.cam.s, t = v.t;
+    const x0 = this.sx(vr.x * RW + 246), y0 = this.sy(ceilY(vr.floor) + 78), w = 34 * s, h = 56 * s;
+    const pulse = 0.5 + 0.5 * Math.sin(t * 4.5);
+    this.glowAt(x0 + w / 2, y0 + h / 2, Math.max(w, h) * (0.9 + pulse * 0.35), RADIO, 0.35 + pulse * 0.35);
+    c.save();
+    c.strokeStyle = RADIO; c.globalAlpha = 0.55 + pulse * 0.45; c.lineWidth = 2;
+    c.beginPath(); c.roundRect(x0 - 3, y0 - 3, w + 6, h + 6, 4); c.stroke();
+    c.globalAlpha = 1;
+    const font = `700 12px ${MONO}`;
+    c.font = font; c.textAlign = 'center'; c.textBaseline = 'middle';
+    const tw = this.tw(font, 'KEYPAD'), lx = x0 + w / 2, ly = y0 - 16 - Math.sin(t * 2.2) * 2;
+    c.beginPath(); c.roundRect(lx - tw / 2 - 7, ly - 9, tw + 14, 18, 4); c.fillStyle = 'rgba(4,20,10,0.92)'; c.fill();
+    c.strokeStyle = RADIO; c.lineWidth = 1.2; c.stroke();
+    c.fillStyle = RADIO; c.fillText('KEYPAD', lx, ly + 0.5);
+    c.restore();
   }
 
   // ---------- live props ----------
@@ -1241,7 +1301,9 @@ export class Scene implements SceneAPI {
     const vr = this.rooms.find(r => r.id === 'f3-vault')!;
     this.ctx.globalAlpha = 0.4;
     const kx = this.sx(vr.x * RW + 263), ky = this.sy(ceilY(vr.floor) + 80);
-    this.ctx.drawImage(this.sprite('pool', v.vaultOpen ? RADIO : ALARM), kx - 22 * this.cam.s, ky - 22 * this.cam.s, 44 * this.cam.s, 44 * this.cam.s);
+    const cue = !!this.vaultRoomIfIn(v);
+    if (cue) this.ctx.globalAlpha = 0.55 + 0.35 * Math.sin(t * 4.5);
+    this.ctx.drawImage(this.sprite('pool', v.vaultOpen || cue ? RADIO : ALARM), kx - 22 * this.cam.s, ky - 22 * this.cam.s, 44 * this.cam.s, 44 * this.cam.s);
     if (v.vaultOpen) { const cx = this.sx(vr.x * RW + 140), cy = this.sy(ceilY(vr.floor) + 112); this.ctx.globalAlpha = 0.6; this.ctx.drawImage(this.sprite('pool', '#ffcf6a'), cx - 120 * this.cam.s, cy - 110 * this.cam.s, 240 * this.cam.s, 220 * this.cam.s); }
     this.ctx.globalAlpha = 1;
     // torches: at most one per floor, a wary guard in a staff only room; none when v.torches is false
@@ -1476,7 +1538,18 @@ export class Scene implements SceneAPI {
     const m = v.marker;
     if (!m) return;
     const c = this.ctx, t = v.t;
-    const x = this.sx(m.x * RW), y = this.sy(footY(m.floor) - CH * 1.2);
+    const x = this.sx(m.x * RW);
+    // the arrow tip: well above the target's head and name tag, above the keypad, or over a place
+    let y: number;
+    const tp = m.kind === 'person' && m.id ? this.placed.find(p => p.a.id === m.id) : undefined;
+    if (tp) y = this.headTop(tp) - 8 - 18 - 12;
+    else if (m.kind === 'person') y = this.sy(footY(m.floor) - CH * 1.08) - 38;
+    else if (m.kind === 'keypad') y = this.sy(ceilY(m.floor) + 78) - 8;
+    else y = this.sy(footY(m.floor) - CH * 1.2) + 18;
+    // never on the YOU chip: lift over it
+    const yp = this.placed.find(p => p.a.id === 'you');
+    if (yp) { const chipTop = this.headTop(yp) - 8 - 15; if (Math.abs(yp.sx - x) < 40 && y > chipTop - 8) y = chipTop - 8; }
+    y -= 18; // y is now the arrow's anchor (tip at y + 18)
     const margin = 40;
     const inside = x > margin && x < this.W - margin && y > margin + 30 && y < this.H - margin;
     c.save();
@@ -1486,8 +1559,8 @@ export class Scene implements SceneAPI {
     const showLabel = !v.hint && !v.actors.some(q => q.selected) && !!label;
     const tw = this.tw(`600 15px ${SPEECH}`, label);
     if (inside) {
-      const bob = Math.sin(t * 4) * 6;
-      const ay = y + bob;
+      const bob = Math.abs(Math.sin(t * 3)) * 6; // bobs upward only, never down onto a head
+      const ay = y - bob;
       this.glowAt(x, ay + 10, 40, RADIO, 0.35);
       c.fillStyle = RADIO; c.strokeStyle = '#04140a'; c.lineWidth = 2;
       c.beginPath(); c.moveTo(x, ay + 18); c.lineTo(x - 13, ay + 2); c.lineTo(x - 5, ay + 2); c.lineTo(x - 5, ay - 10); c.lineTo(x + 5, ay - 10); c.lineTo(x + 5, ay + 2); c.lineTo(x + 13, ay + 2); c.closePath();
@@ -1803,6 +1876,15 @@ export class Scene implements SceneAPI {
   // ---------- hit testing ----------
 
   hit(mx: number, my: number): SceneHit {
+    // the vault keypad, while it is still locked
+    const v = this.v;
+    if (v && !v.vaultOpen && !v.g?.looted && !v.ended && !v.g?.outcome) {
+      const vr = this.rooms.find(r => r.id === (v.g?.world?.vault?.roomId ?? 'f3-vault')) ?? this.rooms.find(r => r.id === 'f3-vault');
+      if (vr) {
+        const x0 = this.sx(vr.x * RW + 246), y0 = this.sy(ceilY(vr.floor) + 78), pad = 10;
+        if (mx >= x0 - pad && mx <= x0 + 34 * this.cam.s + pad && my >= y0 - pad - 20 && my <= y0 + 56 * this.cam.s + pad) return { kind: 'keypad' };
+      }
+    }
     let best: Placed | null = null, bestD = Infinity;
     for (const p of this.placed) {
       const pad = 8;

@@ -54,7 +54,9 @@ export type BubbleKind = 'talk' | 'reply' | 'sharp' | 'relay' | 'fake' | 'chief'
 
 export interface BubbleView { who: string; text: string; kind: BubbleKind; age: number; life: number }
 export interface TrailView { from: string; to: string; age: number; bad: boolean }   // a rumor hop between two actors, age in seconds, lasts 2.4 s
-export interface MarkerView { x: number; floor: Floor; label: string }                // the objective arrow
+// the objective arrow. kind 'person': id is the guard, drawn above his head and name tag. 'place': the stairs or the exit.
+// 'keypad': the vault keypad on the vault wall. No kind: drawn like a place.
+export interface MarkerView { x: number; floor: Floor; label: string; kind?: 'person' | 'place' | 'keypad'; id?: string }
 export interface HintView { x: number; floor: Floor; text: string }                   // "E  Talk to Rocco", drawn near the player
 
 export interface ViewState {
@@ -77,9 +79,10 @@ export interface ViewState {
   span?: number;                       // follow camera zoom for normal play (default: fit the whole building width)
   letterbox?: number;                  // 0 to 1, cinema bars for the opening shot
   torches?: boolean;                   // false: no torch beams at all (opening film). Default true.
+  ended?: boolean;                     // the run is over: no marker, hint, name tags or bubbles (the end screen sits on top)
 }
 
-export type SceneHit = { kind: 'actor'; id: string } | { kind: 'room'; id: string; x: number; floor: Floor } | null;
+export type SceneHit = { kind: 'actor'; id: string } | { kind: 'keypad' } | { kind: 'room'; id: string; x: number; floor: Floor } | null;
 
 export interface SceneAPI {
   render(v: ViewState, dt: number): void;
