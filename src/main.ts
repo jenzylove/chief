@@ -562,7 +562,7 @@ function drawPortrait(look: Look | null) {
   const cv = document.getElementById('portrait') as HTMLCanvasElement | null; if (!cv) return;
   const ctx = cv.getContext('2d')!;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, 120, 120);
-  if (look) drawCharacter(ctx, 58, 470, 500, look, 'idle', 0, 1);
+  if (look) drawCharacter(ctx, 60, 420, 400, look, 'idle', 0, 1);
 }
 
 function renderOverlay() {
