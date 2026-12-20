@@ -45,3 +45,8 @@ input { flex: 1; min-width: 240px; background: #111; color: #eee; border: 1px so
 .title h1 { margin: 0 0 6px; font-size: 40px; } .covers { display: flex; gap: 10px; flex-wrap: wrap; }
 .covers button { padding: 14px; text-align: left; width: 220px; }
 .err { color: #ff9a9a; font-size: 12px; }
+.g.sel { outline: 2px solid #fff; }
+.room.near { border-color: #3d4656; }
+.radio .bad, .liemap .bad { color: #ff5a5a; text-decoration: line-through; }
+select { background: #111; color: #eee; border: 1px solid #444; border-radius: 5px; padding: 6px 8px; font: inherit; }
+.meta { font: 11px ui-monospace, monospace; color: #8a8; }

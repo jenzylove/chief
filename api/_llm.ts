@@ -4,8 +4,11 @@ const URL = 'https://api.fireworks.ai/inference/v1/chat/completions';
 export const MODELS = {
   auto: 'auto', // Nexus Auto picks the model per turn
   fast: 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
-  sharp: 'accounts/fireworks/routers/kimi-k3p1-pro-ultrafast',
-  chief: 'accounts/fireworks/routers/kimi-k3p1-pro-ultrafast',
+  // Sharp turns: same ultrafast model with reasoning switched on. Measured Dec 20: 0.8 s, $0.0003 a turn.
+  // (kimi k3.1 pro ultrafast cost $0.0083 on the same turn, more than the Opus baseline, so it was dropped.)
+  sharp: 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
+  // The Chief: the bigger GLM 5.3 (not flash), reasoning on. Measured: 1.0 s, $0.0007 a question.
+  chief: 'accounts/fireworks/routers/glm-5p3-fast',
 } as const;
 
 export interface Msg { role: 'system' | 'user' | 'assistant'; content: string }
