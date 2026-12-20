@@ -177,7 +177,9 @@ class HeistEngine {
       f.connect(p).connect(this.inst);
       return f;
     };
-    this.bassBus = bus(0, 40);
+    // Bass sits about 3 dB back so laptop speakers don't hum.
+    const bassGain = c.createGain(); bassGain.gain.value = 0.7; bassGain.connect(bus(0, 55));
+    this.bassBus = bassGain;
     this.drumBus = bus(-0.2, 40);
     this.compBus = bus(0.3, 180);
     this.leadBus = bus(-0.1, 300);
@@ -193,8 +195,7 @@ class HeistEngine {
     this.applyBarTone(t);
     const g = this.bedGain.gain;
     g.cancelScheduledValues(t);
-    g.setValueAtTime(0, t);
-    g.linearRampToValueAtTime(1, t + 0.5);
+    g.setTargetAtTime(1, t, 0.15); // from whatever level it is at, so a restart never clicks
   }
 
   fadeIn(t: number): void {
@@ -483,7 +484,7 @@ class HeistEngine {
     const f = mtof(midi);
     const g = c.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.13 * vel, t + 0.003);
+    g.gain.linearRampToValueAtTime(0.2 * vel, t + 0.003);
     g.gain.setTargetAtTime(0, t + 0.01, ring / 3);
     const trem = c.createOscillator();
     trem.frequency.value = 5.5;

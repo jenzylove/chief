@@ -67,7 +67,7 @@ export class GameAudio {
     lp.type = "lowpass";
     lp.frequency.value = 3200;
     const out = ctx.createGain();
-    out.gain.value = 0.5;
+    out.gain.value = 0.3;
     shaper.connect(hp).connect(lp).connect(out).connect(this.master);
 
     // Key click.
@@ -155,7 +155,7 @@ export class GameAudio {
     hp.frequency.value = 90;
     const g = ctx.createGain();
     g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(0.22 * v, t + 0.004);
+    g.gain.linearRampToValueAtTime(0.4 * v, t + 0.004);
     g.gain.setTargetAtTime(0, t + 0.006, 0.018);
     src.connect(lp).connect(hp).connect(g).connect(this.master);
     src.start(t, Math.random() * 0.8);
@@ -239,8 +239,8 @@ export class GameAudio {
     for (let i = 0; i < 4; i++) {
       const s = t + i * 0.32;
       g.gain.setValueAtTime(0, s);
-      g.gain.linearRampToValueAtTime(0.045, s + 0.008);
-      g.gain.setValueAtTime(0.045, s + 0.18);
+      g.gain.linearRampToValueAtTime(0.1, s + 0.008);
+      g.gain.setValueAtTime(0.1, s + 0.18);
       g.gain.linearRampToValueAtTime(0, s + 0.19);
     }
   }
