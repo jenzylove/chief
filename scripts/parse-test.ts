@@ -1,9 +1,11 @@
 // Live parser test: real lines through the real /api/extract handler and the real model.
-// Run: npm run parse (needs FIREWORKS_API_KEY in the environment). Writes docs/parse-test.md.
+// Run: npm run parse (needs FIREWORKS_API_KEY in the environment, or in .env.local). Writes docs/parse-test.md.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { POST } from '../api/extract.ts';
+import { makeWorld } from '../src/engine/index.ts';
+import { knownNames } from '../src/game/session.ts';
 
-const envFile = 'C:/Users/LENOVO/secrets/fireworks.env';
+const envFile = process.env.CHIEF_ENV_FILE ?? '.env.local';
 if (!process.env.FIREWORKS_API_KEY && existsSync(envFile))
   for (const l of readFileSync(envFile, 'utf8').split(/\r?\n/)) { const m = l.match(/^([A-Z_]+)=(.*)$/); if (m) process.env[m[1]] = m[2].trim(); }
 
@@ -36,10 +38,16 @@ const CASES: [string, string, string][] = [
   ['Rosa told me she was on the third floor.', 'presence', 'third'],
 ];
 
+// The game sends the building's names with every line, so the test does too (tonight's seed).
+const NAMES = knownNames(makeWorld('2026-12-20'));
+// Lines that appear word for word in the parser prompt's worked examples are marked, so the score is read fairly.
+const PROMPT = readFileSync('api/extract.ts', 'utf8').toLowerCase();
+const inPrompt = (l: string) => PROMPT.includes(l.toLowerCase().replace(/[.?!]+$/, ''));
+
 const rows: string[] = [];
 let ok = 0, cost = 0, ms = 0;
 for (const [line, want, word] of CASES) {
-  const res = await POST(new Request('http://local/api/extract', { method: 'POST', body: JSON.stringify({ session: 'parse-test', line, names: [] }), headers: { 'Content-Type': 'application/json' } }));
+  const res = await POST(new Request('http://local/api/extract', { method: 'POST', body: JSON.stringify({ session: 'parse-test', line, names: NAMES }), headers: { 'Content-Type': 'application/json' } }));
   const j: any = await res.json();
   const claims: { type: string; value: string }[] = j.claims ?? [];
   cost += j.t?.cost ?? 0; ms += j.t?.ms ?? 0;
@@ -47,14 +55,14 @@ for (const [line, want, word] of CASES) {
   const wrongName = (want === 'clearedBy' || want === 'sentBy') && claims.some(c => c.type === 'identity' && word && c.value.toLowerCase().includes(word));
   const pass = !wrongName && (want === 'none' ? claims.length === 0 : claims.some(c => c.type === want && c.value.toLowerCase().includes(word)));
   if (pass) ok++;
-  rows.push(`| ${line} | ${want}${word ? ` (${word})` : ''} | ${claims.map(c => `${c.type}: ${c.value}`).join('; ') || 'none'} | ${j.t?.model ?? ''} | ${pass ? 'ok' : 'MISS'} |`);
+  rows.push(`| ${line} | ${want}${word ? ` (${word})` : ''} | ${claims.map(c => `${c.type}: ${c.value}`).join('; ') || 'none'} | ${j.t?.model ?? ''} | ${pass ? 'ok' : 'MISS'}${inPrompt(line) ? ' (in prompt)' : ''} |`);
   console.log(pass ? 'ok  ' : 'MISS', line, JSON.stringify(claims));
 }
 const out = `# Live parser test
 
 Each line goes through the real \`/api/extract\` handler on Nexus Auto, run ${new Date().toISOString().slice(0, 16)} UTC. The game needs the right claim type to check a story, so that is what is scored.
 
-**${ok} of ${CASES.length} parsed as the game needs.** Total cost $${cost.toFixed(4)}, average ${Math.round(ms / CASES.length)} ms a line.
+**${ok} of ${CASES.length} parsed as the game needs.** ${CASES.filter(([l]) => inPrompt(l)).length} of the lines appear word for word in the parser prompt's worked examples (marked "in prompt"). The other ${CASES.length - CASES.filter(([l]) => inPrompt(l)).length} are new to it. Names sent with each line: the ${NAMES.length} names of the 2026-12-20 building, as the game sends them. Total cost $${cost.toFixed(4)}, average ${Math.round(ms / CASES.length)} ms a line.
 
 | Line | Needs | Parsed | Served by | Result |
 |---|---|---|---|---|

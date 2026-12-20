@@ -6,7 +6,8 @@ function localApi(): Plugin {
   return {
     name: 'local-api',
     configureServer(server) {
-      const envFile = 'C:/Users/LENOVO/secrets/fireworks.env';
+      // Reads FIREWORKS_API_KEY from the environment, or from .env.local (or the file CHIEF_ENV_FILE names).
+      const envFile = process.env.CHIEF_ENV_FILE ?? '.env.local';
       if (!process.env.FIREWORKS_API_KEY && existsSync(envFile)) {
         for (const line of readFileSync(envFile, 'utf8').split(/\r?\n/)) {
           const m = line.match(/^([A-Z_]+)=(.*)$/);

@@ -1,6 +1,5 @@
 // Live cost bar. Actual cost comes from each Fireworks response (usage.cost).
-// Baseline: the same token counts priced at Claude Opus 5.5 list rates, which is also
-// the baseline the Nexus Savings dashboard uses. $4 per 1M input, $20 per 1M output.
+// Baseline: the same token counts priced at Claude Opus 5.5 list rates, $4 per 1M input, $20 per 1M output.
 export const BASELINE = { name: 'Claude Opus 5.5', inPerM: 4, outPerM: 20 };
 
 export interface CallRecord { kind: 'extract' | 'guard' | 'sharp' | 'chief'; model: string; ms: number; promptTokens: number; completionTokens: number; cost: number }
