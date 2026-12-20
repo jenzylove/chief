@@ -34,7 +34,7 @@ Scripts are kept outside the repo, in chief-launch.
   - Hard turns make the guard "sharp" and go to kimi-k3p1-pro-ultrafast with reasoning on (about 1.2 s).
   - The Chief always uses the strongest model we have.
 - Nexus Auto stays in the build where it fits: claim extraction runs on `auto`, so the analytics and savings dashboards show real Auto routing. Every line on screen still shows the served model from the header.
-- Category: everything above is open weight. Unless the owner adds a closed provider key, the entry goes in the "Open weight only" category.
+- Category: everything above is open weight. Claim parsing stays on Nexus Auto, which can route to closed models, so the entry goes in the "Open + closed" category.
 
 ## S3. Cost of the sharp tier and the Chief (Dec 20, after the first playable)
 

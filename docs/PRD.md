@@ -10,10 +10,10 @@ A 4 minute night heist. Thirty AI guards gossip about you on a live radio. Plant
 ## 2. Who it is for
 Fans of social deduction games (Among Us, Werewolf, Blood on the Clocktower) need a group of friends to play. This is the solo, daily version: one building a day, the same building for everyone, about 4 minutes a run, and a lie chain card at the end that you share.
 
-Evidence of demand: Lakera's Gandalf drew about 18M attempts to out-talk an AI. Evidence of the cost wall: Teach My Little Sister reportedly paid over $1,000 a day for about 450 players. A building with 30 talking AIs is only affordable when cheap turns go to fast open models and hard turns go to a strong model. That routing is exactly what Fireworks Nexus does.
+Evidence of demand: Lakera's Gandalf drew about 18M attempts to out-talk an AI. Evidence of the cost wall: Teach My Little Sister reportedly paid over $1,000 a day for about 450 players. A building with 30 talking AIs is only affordable when cheap turns go to fast open models and hard turns go to a strong model. Fireworks serves fast open models for the cheap turns, and Nexus Auto routes the parsing.
 
 ## 3. What is new (from the clone check, Dec 20)
-Already shipped elsewhere: lying past one AI guard (Suck Up!, Covert Protocol, Gandalf), LLM rumors that spread (Echoes), many NPCs in parallel on Nexus (Crowd Control, same hack).
+Already done elsewhere: lying past one AI guard, LLM rumors that spread, many NPCs talking in parallel.
 Ours, with no prior art found:
 1. Lies are caught by code against hard facts (roster, shifts, vacations), never by the model's mood.
 2. The radio is a log you can read and tamper with. Lines spread and mutate as guards repeat them. You eavesdrop and send fake calls.
@@ -32,7 +32,7 @@ Changed after spike S1 (docs/spikes/nexus-routing.md): Nexus Auto on this accoun
 - Nexus Auto (`model: "auto"`) runs claim extraction, so the Nexus dashboards show real Auto routing.
 - Every line on screen shows the served model from the `x-firerouter-served-model` header and its latency.
 - Player rule to learn: simple lies keep guards sleepy, clever lies wake brains.
-- Category: open weight only, unless a closed provider key is added for the Chief.
+- Category: open + closed (claim parsing runs on Nexus Auto).
 
 ### B. The radio is the main tool
 - Talking is rare and high stakes: usually one or two typed lines per run. Everything else is taps (3 quick lines per cover), props, eavesdropping and fake calls.

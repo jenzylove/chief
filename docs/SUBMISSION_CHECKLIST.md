@@ -12,7 +12,7 @@
 - [ ] Video says "My favorite feature about Fireworks Nexus is…"
 - [ ] 180 character overview (users, problem, solution)
 - [ ] LinkedIn, X, Discord profiles
-- [ ] Category chosen: open weight only, or open + closed
+- [x] Category chosen: open + closed
 - [ ] Track: Indie
 - [ ] README states limits a judge should know
 - [ ] Submitted at ultra-fast-buildathon.fireworks.ai/dashboard/submit before Mon Dec 21 04:59 UTC

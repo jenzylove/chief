@@ -10,10 +10,10 @@ A 4-minute night heist. 30 AI guards gossip about you over a live radio, and you
 - You have more ways to play than chat: pick a cover, move room to room, use props, eavesdrop on the radio and fake calls.
 - Your lies spread and change as guards repeat them, so you have to keep your story straight.
 - The Chief is a boss fight you can survive, not a coin flip.
-- Closest existing game: Prompt Heist (dev.to). It has one guard per gate, no map, no radio and no cross-checking. In this buildathon, Crowd Control has 20 villagers reacting to one speech, which is a different game.
+- Closest existing games have one guard per gate, no map, no radio and no cross checking.
 
 ## 3. Evidence
-- Interest: Lakera's Gandalf drew about 18M prompts, and *Suck Up!* sold to paying players.
+- Interest: games where you talk your way past an AI have drawn millions of attempts.
 - Cost problem: *Teach My Little Sister* reportedly paid over $1,000 a day for about 450 players. Routing the many cheap turns to fast open models is what makes a 30-NPC game affordable.
 
 ## 4. Why Fireworks / Nexus is load-bearing
