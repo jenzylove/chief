@@ -7,7 +7,8 @@
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
     "lies": "tsx scripts/lie-test.ts",
-    "parse": "tsx scripts/parse-test.ts"
+    "parse": "tsx scripts/parse-test.ts",
+    "rules": "tsx scripts/rule-test.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
