@@ -204,11 +204,12 @@ describe('the controller', () => {
     pin(); run(p, 1);
     expect(p.convo?.stop).toBe(true);
   });
-  it('a conversation stands you and the guard about 0.3 rooms apart, guard inside his room', () => {
+  it('a conversation stands you and the guard about TALK_GAP apart, guard inside his room', () => {
+    expect(TALK_GAP).toBeGreaterThanOrEqual(0.4);
     const p = new Play(SEED, 'cleaner');
     const id = p.g.world.guards.find(x => x.floor === 1)!.id;
     const b = p.guards.get(id)!;
-    p.you.x = 1.5; b.x = 1.55; b.floor = 1;
+    p.you.x = 1.3; b.x = 1.35; b.floor = 1;
     p.openConvo(id, false);
     expect(Math.abs(b.x - p.you.x)).toBeCloseTo(TALK_GAP, 5);
     expect(Math.floor(b.x)).toBe(1);

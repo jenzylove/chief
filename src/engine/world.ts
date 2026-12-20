@@ -136,7 +136,7 @@ const STAFF_POOL: { name: string; role: string; night?: boolean }[] = [
 
 const TENANTS = ['Halvorsen & Pike', 'Meridian Trust', 'Crane & Castle Holdings', 'Ostrander Capital'];
 export const CLEANING_AGENCIES = ['BrightClean', 'SparkWorks', 'Mop & Glory', 'Spotless & Sons', 'ShineRight'];
-export const ELEVATOR_COMPANIES = ['LiftRight', 'Ascend Lifts', 'Vertigo Elevator Co'];
+export const ELEVATOR_COMPANIES = ['LiftRight', 'Ascend Lifts', 'Lindqvist Lifts'];
 /** Outside firms nobody in the building has heard of (uncheckable). */
 const INSPECTORS = ['CityWide Fire Safety', 'Northgate Insurance', 'Apex Pest Control', 'Harbor Water Board'];
 /** Tonight's booked cleaner. The cleaner cover plays this person, so the card and the facts agree. */
@@ -262,12 +262,21 @@ export function coverSheet(world: World, cover: 'cleaner' | 'tech' | 'newhire'):
       `Your agency is ${world.cleanerTonight.agency}.`,
       `${badgeText(world, 2)} ${badgeText(world, 3)}`,
     ];
-  if (cover === 'tech')
+  if (cover === 'tech') {
+    const co = world.facts['elevator:company'];
+    const day = tonight(world);
+    if (world.maintenance.elevator === day)
+      return [
+        `You work for ${co}. The lift job is booked for tonight.`,
+        `Tonight is ${day}.`,
+        badgeText(world, 3),
+      ];
     return [
-      `Elevator service is ${world.facts['elevator:company']}, booked for ${world.maintenance.elevator}.`,
-      `Tonight is ${tonight(world)}.`,
+      `You work for ${co}. Your work order says ${world.maintenance.elevator}, and tonight is ${day}.`,
+      `The guards downstairs know the lift is not due tonight. Say you came to fix it and they catch you, so give them another reason.`,
       badgeText(world, 3),
     ];
+  }
   return [
     `The tenant is ${tenant}. ${manager.name} is the Building Manager.`,
     `On leave: ${world.staff.filter(p => p.onVacation).map(p => p.name).join(', ')}.`,
@@ -312,6 +321,7 @@ export function makeWorld(seed: string): World {
     'badge:1': badgeRules[1],
     'badge:2': badgeRules[2],
     'badge:3': badgeRules[3],
+    roles: 'the Chief runs security; the night crew all know each other',
   };
   for (const p of staff) {
     facts[`staff:${p.name}`] = `${p.role}, ${p.company}, ${p.shift} shift`;
@@ -357,7 +367,7 @@ export function makeWorld(seed: string): World {
   const vacationKeys = Object.keys(facts).filter(k => k.startsWith('vacation:'));
   const shiftKeys = Object.keys(facts).filter(k => k.startsWith('shift:'));
   for (const g of guards) {
-    const k = new Set(['badge:1', 'badge:2', 'badge:3', 'tonight']);
+    const k = new Set(['badge:1', 'badge:2', 'badge:3', 'tonight', 'roles']);
     if (g.floor === 1 || g.deep) ['cleaner:agency', 'cleaner:tonight', 'elevator:company', 'elevator:day'].forEach(x => k.add(x));
     for (const key of [...vacationKeys, ...shiftKeys]) if (g.deep || chance(r, 0.3)) k.add(key);
     g.knows = [...k];
@@ -480,5 +490,6 @@ export function makeWorld(seed: string): World {
 export function playerWho(world: Pick<World, 'cleanerTonight'>, cover: 'cleaner' | 'tech' | 'newhire'): { noun: string; he: string; Hes: string } {
   if (cover === 'cleaner') return world.cleanerTonight.woman ? { noun: 'the new cleaner', he: 'she', Hes: "She's" } : { noun: 'the new cleaner', he: 'he', Hes: "He's" };
   if (cover === 'tech') return { noun: 'the elevator tech', he: 'he', Hes: "He's" };
-  return { noun: 'the new hire', he: 'they', Hes: "They're" };
+  // Jordan Hale is drawn as a man.
+  return { noun: 'the new hire', he: 'he', Hes: "He's" };
 }

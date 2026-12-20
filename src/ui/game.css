@@ -187,3 +187,9 @@ button.cta.big { font-size: 34px; padding: 12px 70px; margin-top: 6px; }
 .endscreen .stats { width: auto; justify-content: center; grid-template-columns: none; }
 .endscreen h1 { font-size: clamp(48px, 5.6vw, 92px); max-width: 1300px; }
 .game:has(.endscreen) :is(.hud, .objectives, .walkie, .banner, .toast, .keys.inplay, .dialog) { display: none; }
+.kpscreen.wrong { color: var(--alarm); box-shadow: inset 0 0 24px rgba(255,59,59,.35); letter-spacing: .12em; }
+.credit { position: absolute; left: 50%; bottom: 3vh; transform: translateX(-50%); font: 12px var(--mono); letter-spacing: .18em; text-transform: uppercase; color: #5d6884; }
+.toast { top: auto; bottom: 26px; }
+.game:has(.dialog.live) .toast { bottom: 200px; }
+.walkie:not(.open) .wscreen { max-height: 74px; }
+.toast { max-width: min(540px, 56vw); }

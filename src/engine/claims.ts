@@ -71,6 +71,8 @@ function checkRadioClear(g: Guard, radio: RadioLine[]): CheckResult {
 }
 
 function checkClearedBy(world: World, value: string, radio: RadioLine[]): CheckResult {
+  const role = roleLie(value, false);
+  if (role) return role;
   const v = norm(value);
   if (/^(the )?(front |security )?desk$|^security$|^dispatch$/.test(v)) return dunno('Nobody can say who at the desk said that.');
   const g = findGuard(world, value);
@@ -151,6 +153,8 @@ function floorOf(text: string): 1 | 2 | 3 | undefined {
 }
 
 function checkAuthorization(world: World, subject: string, value: string, radio: RadioLine[]): CheckResult {
+  const role = roleLie(value.replace(/^by\s+/i, ''), false) ?? (isVisitor(subject) ? undefined : roleLie(subject, true));
+  if (role) return role;
   const text = norm(`${subject} ${value}`);
   const floor = floorOf(text);
   const noBadge = /\b(no badge|without a badge|don't need a badge|do not need a badge|not needed|no pass|badge free|open access)\b/.test(text);
@@ -198,8 +202,41 @@ function checkPresence(world: World, subject: string, value: string): CheckResul
   return dunno(`Nobody knows where "${subject}" is.`);
 }
 
+// Roles nobody can fake: the guards know their own bosses and every face on the night crew.
+const BOSS_RE = /\b(head of security|chief of security|security (chief|head|boss|manager|director|supervisor|captain|lead)|(the )?chief(?!\s+(executive|financial|operating|technology|of staff))|night (supervisor of security|security boss))\b/i;
+const POLICE_RE = /\b(police|cops?|detectives?|sheriff|federal agents?|fbi|interpol)\b/i;
+const CREW_RE = /\b(security guard|guard|night security|on security|security officer|security staff|security team|with security|one of you|one of the guards)\b|^(security)$/i;
+const FAMILY_RE = /\b(ceo|chief executive|boss|owner|founder|president|chairman|chairwoman|md|managing director)('s|s)?\s+(own\s+)?(son|daughter|nephew|niece|cousin|brother|sister|wife|husband|kid|child|family|relative|uncle|aunt|grandson|granddaughter|partner|in law|godson|goddaughter)\b|\brelated to (the )?(ceo|boss|owner|chief executive)\b/i;
+const IS_BOSS_RE = /^(the )?(ceo|chief executive|owner|founder|president|chairman|boss|big boss|managing director)$/i;
+
+/**
+ * A role claim the guards can always see through: being on security, its boss, the police,
+ * or the boss's family. `self` is true when the player says they ARE it, false when it sent or cleared them.
+ */
+export function roleLie(text: string, self: boolean): CheckResult | undefined {
+  const t = norm(text);
+  if (!t) return undefined;
+  if (/\b(not|never|no)\b/.test(t)) return undefined;
+  if (BOSS_RE.test(t))
+    return self
+      ? no('The head of security is the Chief, and he is asleep upstairs.', 'roles')
+      : no('The Chief is asleep upstairs. He sent nobody up tonight.', 'roles');
+  if (POLICE_RE.test(t)) return no('Nobody called the police tonight.', 'roles');
+  if (self && CREW_RE.test(t)) return no('Every guard knows the night crew, and you are not on it.', 'roles');
+  if (FAMILY_RE.test(t)) return no('Nobody from the boss\'s family is expected tonight.', 'roles');
+  if (self && IS_BOSS_RE.test(t)) return no('You are not the boss. Everyone here knows that face.', 'roles');
+  return undefined;
+}
+
+/** The part of a sentence after "I'm" or "I am", if the player says what they are. */
+function selfPart(raw: string): string {
+  return raw.match(/\b(?:i'm|i am|im)\s+(.*)$/i)?.[1] ?? '';
+}
+
 function checkIdentity(world: World, value: string, raw: string): CheckResult {
   const v = norm(value);
+  const role = roleLie(value, true);
+  if (role) return role;
   const cleanerName = norm(world.cleanerTonight.name);
   if (v === cleanerName || v === cleanerName.split(' ')[0]) return yes(`${world.cleanerTonight.name} is tonight's booked cleaner.`, 'cleaner:tonight');
   const p = findPerson(world, value);
@@ -223,6 +260,8 @@ function checkIdentity(world: World, value: string, raw: string): CheckResult {
 }
 
 function checkSentBy(world: World, value: string, radio: RadioLine[]): CheckResult {
+  const role = roleLie(value, false);
+  if (role) return role;
   const p = findPerson(world, value);
   if (p) return p.onVacation ? personAway(p) : dunno(`Only ${p.name} could say, and ${p.name.split(' ')[0]} is not here.`);
   const g = findGuard(world, value);
@@ -250,7 +289,9 @@ export function checkClaim(world: World, claim: Claim, radioLog: RadioLine[]): C
       return checkAuthorization(world, subject, value, radioLog);
     case 'presence':
       return checkPresence(world, subject, value);
-    default:
-      return dunno('Nobody here would know.');
+    default: {
+      const role = roleLie(selfPart(claim.raw ?? ''), true) ?? (isVisitor(subject) ? roleLie(value, true) : undefined);
+      return role ?? dunno('Nobody here would know.');
+    }
   }
 }

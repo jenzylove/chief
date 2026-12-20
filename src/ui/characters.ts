@@ -198,13 +198,13 @@ function buildRig(look: Look, pose: Pose, t: number, seed: number): Rig {
     }
     case 'talk': {
       // every motion here repeats every TALK_P seconds so it can be cached
-      // One hand: elbow kept by the side, forearm out, open palm up at waist height,
-      // lifting on the stressed words. The other arm hangs relaxed. Never reaches across to the listener.
-      // One open hand offered once per cycle, slow, at waist height. The other arm hangs still.
+      // One hand: elbow tucked by the side, forearm raised so the open hand sits at chest height,
+      // close to the body. It lifts a little on the stressed words and never reaches toward the listener.
+      // The other arm hangs still.
       const w0 = TAU / TALK_P;
       const sg = Math.max(0, Math.sin(t * w0 + seed));
       const g = sg * sg * (3 - 2 * sg);
-      r.armN = { a1: -0.14 + 0.1 * g, a2: 1.2 + 0.26 * g };
+      r.armN = { a1: 0.1 + 0.06 * g, a2: 2.35 + 0.16 * g };
       r.armF = { a1: -0.04, a2: 0.03 };
       r.palmN = true; r.nearBusy = true;
       r.mouth = Math.max(0, Math.sin(t * w0 * 5 + seed)) * (Math.sin(t * w0 + 1 + seed) > -0.6 ? 1 : 0);
@@ -1142,9 +1142,13 @@ export function guardLook(g: { id: string; deep?: boolean; item?: string; woman?
 }
 
 /** The three player covers. */
-export function playerLook(cover: 'cleaner' | 'tech' | 'newhire', skin = '#c98d62', hair = '#1b1512'): Look {
-  // Agnes, the cleaner: a woman, hair tied back in a bun, teal tunic and gloves
-  if (cover === 'cleaner') return { kind: 'player', cover, skin, hair, body: '#1f7f7a', trim: '#16524f', cap: 'none', build: 0.3, height: 0.96, woman: true, hairdo: 1 };
+export function playerLook(cover: 'cleaner' | 'tech' | 'newhire', skin = '#c98d62', hair = '#1b1512', woman = true): Look {
+  // The cleaner is tonight's booked cleaner: a woman with her hair in a bun, or a man with short hair.
+  // Same teal tunic, gloves and cart either way.
+  if (cover === 'cleaner')
+    return woman
+      ? { kind: 'player', cover, skin, hair, body: '#1f7f7a', trim: '#16524f', cap: 'none', build: 0.3, height: 0.96, woman: true, hairdo: 1 }
+      : { kind: 'player', cover, skin, hair, body: '#1f7f7a', trim: '#16524f', cap: 'none', build: 0.45, height: 1.0, woman: false, hairdo: 0 };
   if (cover === 'tech') return { kind: 'player', cover, skin, hair, body: '#e0651f', trim: '#d7dde2', cap: 'hardhat', build: 0.5, height: 1.0 };
   // Jordan, the new hire: light blue shirt, sleeves rolled, chinos, an orange VISITOR lanyard and a folder
   return { kind: 'player', cover, skin, hair, body: '#a9cbe8', trim: '#ff8a1f', cap: 'none', build: 0.25, height: 1.0, hairdo: 4 };

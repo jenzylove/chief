@@ -9,8 +9,28 @@ const WALK = 1.7;          // player speed, rooms per second
 const GUARD_WALK = 0.75;   // guard speed
 const SHAFT_MIN = 4.25, SHAFT_MAX = 4.95;
 const REACH = 0.42;        // how close counts as "next to" someone, in room widths
+/** Guards standing still keep at least this far apart, in room widths. */
+export const GUARD_SEP = 0.18;
+/** At the start nobody stands this close to the player's spawn. */
+export const SPAWN_CLEAR = 0.28;
+/** At most one "I heard about you" nod every this many seconds. */
+export const NOD_GAP = 4;
+/** How long someone counts as the speaker after a line, in seconds. */
+const GUARD_TALK = 2.5, YOU_TALK = 2;
+const NODS = [
+  'Heard about you. Go on.',
+  'You are the one they mentioned. Fine.',
+  'Yeah, I heard. Carry on.',
+  'Oh, you. Go ahead.',
+  'Right, they said you were coming. Go on.',
+  'I heard. Keep moving.',
+  'You again? Fine, carry on.',
+  'Word got round. You are fine.',
+  'Evening. I know about you, go on.',
+  'They told me. Off you go.',
+];
 
-interface Body { x: number; floor: Floor; facing: 1 | -1; moving: boolean; climbing: number; route: { x: number; floor: Floor }[]; idleUntil: number; home: number }
+interface Body { x: number; floor: Floor; facing: 1 | -1; moving: boolean; climbing: number; route: { x: number; floor: Floor }[]; idleUntil: number; home: number; speed?: number; leaveAt?: number; roomId?: string }
 
 export interface Convo { guard: string; stop: boolean; until: number; answered: boolean; opener: string }
 
@@ -29,13 +49,18 @@ export const COVERS: Record<Cover, { alias: string; role: string; line: string }
   newhire: { alias: 'Jordan Hale', role: 'New hire, first week', line: 'You just started. You know the staff list and you look a little lost.' },
 };
 
+/** How a cover is drawn tonight. The cleaner is tonight's booked cleaner, who may be a man or a woman. */
+export function coverLook(world: E.World, cover: Cover): Look {
+  return cover === 'cleaner' ? playerLook('cleaner', undefined, undefined, world.cleanerTonight.woman) : playerLook(cover);
+}
+
 /** The cover card for this building. The cleaner's name is always tonight's booked cleaner, so the card tells the truth. */
 export function coverInfo(world: E.World, cover: Cover): { alias: string; role: string; line: string } {
   return cover === 'cleaner' ? { ...COVERS.cleaner, alias: world.cleanerTonight.name } : COVERS[cover];
 }
 
 /** How far apart you and a guard stand while talking, in room widths. */
-export const TALK_GAP = 0.3;
+export const TALK_GAP = 0.45;
 /** Real seconds at the start of a run before any guard stops you. */
 export const START_GRACE = 10;
 
@@ -60,19 +85,71 @@ export class Play {
   onEvent: (kind: 'stop' | 'snub' | 'code' | 'step' | 'climb' | 'blocked' | 'wake', info?: string) => void = () => {};
 
   alias: string;
+  /** Last line each speaker said in a conversation (real seconds), for who is talking. */
+  spokeAt = new Map<string, number>();
+  lastNodAt = -Infinity;
+  lastNod = '';
+  playerLook: Look;
 
   constructor(seed: string, public cover: Cover) {
     this.g = E.newGame(seed, cover);
     this.alias = coverInfo(this.g.world, cover).alias;
     // Keep the shared card in step with tonight's building, for screens that read COVERS directly.
     COVERS.cleaner.alias = this.g.world.cleanerTonight.name;
+    this.playerLook = coverLook(this.g.world, cover);
     const lobby = E.roomById(this.g.world, 'f1-lobby')!;
     this.you = { x: lobby.x + 0.3, floor: 1, facing: 1, moving: false, climbing: 0, route: [], idleUntil: 0, home: 0 };
     for (const gu of this.g.world.guards) {
       const room = E.roomById(this.g.world, E.guardRoomAt(gu, 0))!;
       const home = 0.2 + hash(gu.id) * 0.6;
-      this.guards.set(gu.id, { x: room.x + home, floor: room.floor, facing: hash(gu.id + 'f') > 0.5 ? 1 : -1, moving: false, climbing: 0, route: [], idleUntil: 0, home });
+      const b: Body = { x: 0, floor: room.floor, facing: hash(gu.id + 'f') > 0.5 ? 1 : -1, moving: false, climbing: 0, route: [], idleUntil: 0, home,
+        // Each guard walks at his own pace and sets off a moment apart, so patrols do not move in herds.
+        speed: GUARD_WALK * (0.8 + hash(gu.id + 's') * 0.4), leaveAt: 0, roomId: room.id };
+      this.guards.set(gu.id, b);
+      b.x = this.spotFor(gu.id, room, room.x + home);
     }
+  }
+
+  // ---------- Where guards stand ----------
+
+  /** The part of a room a guard may stand in. The Chief's desk and the vault door and keypad stay clear. */
+  zones(id: string, room: E.Room): [number, number][] {
+    if (room.id === E.VAULT_ROOM) return id === this.doorGuard() ? [[0.07, 0.13]] : [[0.07, 0.16]];
+    if (room.id === 'f3-chief') return [[0.05, 0.23], [0.76, 0.94]];
+    return [[0.12, 0.88]];
+  }
+
+  /** Where a guard actually stands, in room x: what he is walking to, or where he is. */
+  private standX(id: string): number {
+    const b = this.guards.get(id)!;
+    return b.route.length ? b.route[b.route.length - 1].x : b.x;
+  }
+
+  /** A spot in the room near `want`, inside his zones, clear of other guards and of the player's spawn at the start. */
+  spotFor(id: string, room: E.Room, want: number): number {
+    const zones = this.zones(id, room);
+    const others: number[] = [];
+    for (const [oid, ob] of this.guards) {
+      if (oid === id || ob.climbing) continue;
+      const end = ob.route.length ? ob.route[ob.route.length - 1] : { x: ob.x, floor: ob.floor };
+      if (end.floor === room.floor && Math.floor(end.x) === room.x) others.push(this.standX(oid));
+    }
+    if (this.now < START_GRACE && room.floor === this.you.floor && Math.floor(this.you.x) === room.x) others.push(this.you.x, this.you.x - SPAWN_CLEAR + GUARD_SEP, this.you.x + SPAWN_CLEAR - GUARD_SEP);
+    const cands: number[] = [];
+    const clampZ = (x: number) => {
+      let best = x, d = Infinity;
+      for (const [lo, hi] of zones) { const c = Math.max(room.x + lo, Math.min(room.x + hi, x)); if (Math.abs(c - x) < d) { d = Math.abs(c - x); best = c; } }
+      return best;
+    };
+    cands.push(clampZ(want));
+    for (const [lo, hi] of zones) for (let k = 0; k <= 8; k++) cands.push(room.x + lo + (hi - lo) * k / 8);
+    let best = cands[0], bestGap = -1;
+    for (const c of cands) {
+      const gap = Math.min(Infinity, ...others.map(o => Math.abs(o - c)));
+      if (gap >= GUARD_SEP) return c;
+      if (gap > bestGap) { bestGap = gap; best = c; }
+    }
+    return best;
   }
 
   // ---------- Queries ----------
@@ -85,7 +162,8 @@ export class Play {
   }
   atVaultKeypad(): boolean { return this.g.playerRoom === E.VAULT_ROOM && this.you.floor === 3; }
   doorGuard(): string { return this.g.world.facts['vault:door']; }
-  storyOnAir(): boolean { const mine = new Set(this.g.claims.filter(c => c.speaker === 'player').map(c => c.rootId ?? c.id)); return this.g.radio.some(l => l.kind === 'relay' && (l.claims ?? []).some(c => mine.has(c.rootId ?? c.id))); }
+  /** Your story is out: a route kind of story nobody can check, on the radio and not called a lie. */
+  storyOnAir(): boolean { return E.storyOnAir(this.g); }
 
   objectives(): Objective[] {
     const g = this.g, door = this.doorGuard();
@@ -193,8 +271,22 @@ export class Play {
   }
 
   say(who: string, text: string, kind: BubbleKind) {
+    if (kind === 'reply' || kind === 'sharp' || kind === 'stop' || kind === 'talk') this.spokeAt.set(who, this.now);
     this.bubbles = this.bubbles.filter(b => b.who !== who);
     this.bubbles.push({ who, text, kind, age: 0, life: kind === 'chatter' ? 3.5 : 6 });
+  }
+
+  /** Drop every bubble (for the end screen). */
+  clearBubbles() { this.bubbles = []; this.trails = []; }
+
+  /** Who is talking in the conversation right now: the guard, 'you', or nobody. Only the latest speaker counts. */
+  speaker(): string | null {
+    const c = this.convo;
+    if (!c) return null;
+    const g = this.spokeAt.get(c.guard) ?? -Infinity, y = this.spokeAt.get('you') ?? -Infinity;
+    if (g >= y && this.now - g < GUARD_TALK) return c.guard;
+    if (y > g && this.now - y < YOU_TALK) return 'you';
+    return null;
   }
 
   // ---------- Frame ----------
@@ -284,24 +376,57 @@ export class Play {
       if (b.climbing > 0) { b.climbing = Math.max(0, b.climbing - dt); continue; }
       if (this.convo?.guard === gu.id) { b.moving = false; b.facing = this.you.x > b.x ? 1 : -1; continue; }
       const room = E.roomById(this.g.world, E.guardRoomAt(gu, this.g.t))!;
-      // Plan: walk to his room, then drift around a spot in it.
+      if (b.roomId !== room.id) { b.roomId = room.id; b.leaveAt = this.now + hash(gu.id + room.id) * 1.6; }
+      if ((b.leaveAt ?? 0) > this.now && !b.route.length) { b.moving = false; continue; }
+      // Plan: walk to his room, then drift around a spot in it, clear of the others.
       if (!b.route.length) {
         const inRoom = b.floor === room.floor && Math.floor(b.x) === room.x;
         if (!inRoom) {
           if (b.floor !== room.floor) b.route.push({ x: 4.6, floor: b.floor }, { x: 4.6, floor: room.floor as Floor });
-          b.route.push({ x: room.x + b.home, floor: room.floor as Floor });
+          b.route.push({ x: this.spotFor(gu.id, room, room.x + b.home), floor: room.floor as Floor });
         } else if (this.now > b.idleUntil) {
-          const tx = room.x + Math.max(0.12, Math.min(0.88, b.home + (hash(gu.id + Math.floor(this.now / 6)) - 0.5) * 0.5));
-          b.route.push({ x: tx, floor: room.floor as Floor });
+          const want = room.x + b.home + (hash(gu.id + Math.floor(this.now / 6)) - 0.5) * 0.5;
+          const tx = this.spotFor(gu.id, room, want);
+          if (Math.abs(tx - b.x) > 0.02) b.route.push({ x: tx, floor: room.floor as Floor });
           b.idleUntil = this.now + 3 + hash(gu.id + Math.floor(this.now)) * 5;
         }
       }
       const step = b.route[0];
       if (!step) { b.moving = false; continue; }
       if (step.floor !== b.floor) { b.floor = step.floor; b.climbing = 0.8; b.route.shift(); continue; }
-      const d = step.x - b.x;
-      if (Math.abs(d) <= GUARD_WALK * dt) { b.x = step.x; b.route.shift(); b.moving = false; }
-      else { b.x += Math.sign(d) * GUARD_WALK * dt; b.facing = d > 0 ? 1 : -1; b.moving = true; }
+      const d = step.x - b.x, v = (b.speed ?? GUARD_WALK) * dt;
+      if (Math.abs(d) <= v) { b.x = step.x; b.route.shift(); b.moving = false; }
+      else { b.x += Math.sign(d) * v; b.facing = d > 0 ? 1 : -1; b.moving = true; }
+    }
+    this.separate(dt);
+  }
+
+  /** Guards standing still never stand inside each other: overlapping pairs step apart, inside their own room. */
+  separate(dt: number) {
+    const still = [...this.guards.entries()].filter(([, b]) => !b.climbing && !b.route.length && !b.moving);
+    const push = Math.min(0.03, 0.6 * dt);
+    for (let i = 0; i < still.length; i++) for (let j = i + 1; j < still.length; j++) {
+      const [ia, a] = still[i], [ib, c] = still[j];
+      if (a.floor !== c.floor || Math.floor(a.x) !== Math.floor(c.x)) continue;
+      const gap = Math.abs(a.x - c.x);
+      if (gap >= GUARD_SEP - 1e-3) continue;
+      const fixedA = this.convo?.guard === ia, fixedC = this.convo?.guard === ib;
+      if (fixedA && fixedC) continue;
+      const dir = a.x < c.x || (a.x === c.x && ia < ib) ? -1 : 1;
+      const room = this.roomAt(a.x, a.floor);
+      const move = (id: string, bb: typeof a, dx: number) => {
+        // Stay inside the zone he is standing in (the Chief's office has one each side of the desk).
+        const fx = bb.x - room.x;
+        const [lo, hi] = this.zones(id, room).reduce((best, z) => {
+          const d = fx < z[0] ? z[0] - fx : fx > z[1] ? fx - z[1] : 0;
+          const bd = fx < best[0] ? best[0] - fx : fx > best[1] ? fx - best[1] : 0;
+          return d < bd ? z : best;
+        });
+        bb.x = Math.max(room.x + lo, Math.min(room.x + hi, bb.x + dx));
+      };
+      const share = fixedA || fixedC ? 1 : 0.5;
+      if (!fixedA) move(ia, a, dir * push * share);
+      if (!fixedC) move(ib, c, -dir * push * share);
     }
   }
 
@@ -312,13 +437,26 @@ export class Play {
       if (this.g.cleared.includes(gu.id) || this.checked.has(gu.id)) continue;
       if (!this.near(gu.id)) continue;
       // He already heard good things about you on the radio: a nod, no stop.
-      if (!here.restricted && E.heardStory(this.g, gu.id)) { this.checked.add(gu.id); this.say(gu.id, pick(['Heard about you. Go on.', 'You are the one they mentioned. Fine.', 'Yeah, I heard. Carry on.'], gu.id), 'reply'); continue; }
+      if (!here.restricted && E.heardStory(this.g, gu.id)) { this.checked.add(gu.id); this.nod(gu.id); continue; }
       // Any guard who meets you stops you (after the start grace, see graceUntil).
       const opener = here.restricted ? 'Hold it. This floor is staff only. Who sent you up here?' : pick(['Evening. Don\'t think I know you. What are you here for?', 'Hold up. Who are you with?', 'Hey. Where are you headed?'], gu.id);
       this.openConvo(gu.id, true, opener);
       this.onEvent('stop');
       return;
     }
+  }
+
+  /** One short nod from a guard who heard your story: at most one every NOD_GAP seconds, only close by, never during a stop. */
+  nod(id: string): boolean {
+    const b = this.guards.get(id);
+    if (!b || this.convo || this.now - this.lastNodAt < NOD_GAP) return false;
+    if (b.floor !== this.you.floor || Math.abs(b.x - this.you.x) > 1) return false;
+    const start = Math.floor(hash(id + this.now.toFixed(1)) * NODS.length);
+    let line = NODS[start];
+    for (let k = 0; k < NODS.length && line === this.lastNod; k++) line = NODS[(start + k) % NODS.length];
+    this.lastNod = line; this.lastNodAt = this.now;
+    this.say(id, line, 'reply');
+    return true;
   }
 
   syncRadio() {
@@ -352,13 +490,14 @@ export class Play {
       const room = this.roomAt(b.x, b.floor);
       actors.push({
         id: gu.id, x: b.x, floor: b.floor, facing: b.facing,
-        pose: b.climbing ? 'climb' : inConvo ? (this.convo!.stop && !this.convo!.answered ? 'stop' : 'talk') : b.moving ? 'walk' : 'idle',
+        // In a conversation only the one speaking gestures; the other stands and listens.
+        pose: b.climbing ? 'climb' : inConvo ? (this.convo!.stop && !this.convo!.answered ? 'stop' : this.speaker() === gu.id ? 'talk' : 'idle') : b.moving ? 'walk' : 'idle',
         look: guardLook(gu), label: gu.name, name: gu.name, sus,
         cleared: g.cleared.includes(gu.id), heardStory: E.heardStory(g, gu.id), sharp: this.sharp.has(gu.id),
         selected: inConvo, torch: sus >= 25 || room.restricted,
       });
     }
-    actors.push({ id: 'you', x: this.you.x, floor: this.you.floor, facing: this.you.facing, pose: this.you.climbing ? 'climb' : this.convo ? 'talk' : this.you.moving ? 'walk' : 'idle', look: playerLook(this.cover), label: 'YOU', name: this.alias, sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false, bag: g.looted });
+    actors.push({ id: 'you', x: this.you.x, floor: this.you.floor, facing: this.you.facing, pose: this.you.climbing ? 'climb' : this.speaker() === 'you' ? 'talk' : this.you.moving ? 'walk' : 'idle', look: this.playerLook, label: 'YOU', name: this.alias, sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false, bag: g.looted });
     const chiefRoom = E.roomById(g.world, 'f3-chief')!;
     actors.push({ id: 'chief', x: chiefRoom.x + 0.45, floor: 3, facing: 1, pose: g.chief.awake ? 'alarm' : 'sleep', look: CHIEF_LOOK, label: 'CHIEF', name: 'The Chief', sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false });
     return {

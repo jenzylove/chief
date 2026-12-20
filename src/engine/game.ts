@@ -43,7 +43,20 @@ export interface GameState {
   claims: Claim[];
   fakes: FakeCall[];
   fakesLeft: Record<Floor, number>;
-  chief: { awake: boolean; board: BoardItem[]; misses: number; asked: number; /** board indexes still to ask this wake */ toAsk: number[] };
+  chief: {
+    awake: boolean;
+    /** Open questions only: an item leaves the board once the player answers it well. */
+    board: BoardItem[];
+    misses: number;
+    /** Questions answered well so far. */
+    asked: number;
+    /** Board indexes still to ask this wake; the first is the one he is asking now. */
+    toAsk: number[];
+    /** Keys of items already answered, so they never come back. */
+    done: string[];
+    /** How many times he has woken this run. */
+    wakes: number;
+  };
   cleared: string[];
   knowsCode: boolean;
   outcome: null | 'win' | 'caught' | 'timeout';
@@ -105,7 +118,7 @@ export function newGame(seed: string, cover: GameState['cover']): GameState {
     claims: [],
     fakes: [],
     fakesLeft: { 1: 1, 2: 1, 3: 1 },
-    chief: { awake: false, board: [], misses: 0, asked: 0, toAsk: [] },
+    chief: { awake: false, board: [], misses: 0, asked: 0, toAsk: [], done: [], wakes: 0 },
     cleared: [],
     knowsCode: false,
     outcome: null,
@@ -134,7 +147,11 @@ export function guardDisplayName(guard: Guard): string {
 /** How guards refer to the player on the radio for this run. */
 function who(s: GameState): PlayerPronoun & { noun: string; Hes: string } {
   const p = playerWho(s.world, s.cover);
-  return { noun: p.noun, Hes: p.Hes, him: p.he === 'she' ? 'her' : p.he === 'he' ? 'him' : 'them', hes: p.Hes.toLowerCase() };
+  return {
+    noun: p.noun, Hes: p.Hes, he: p.he, hes: p.Hes.toLowerCase(),
+    him: p.he === 'she' ? 'her' : p.he === 'he' ? 'him' : 'them',
+    his: p.he === 'she' ? 'her' : p.he === 'he' ? 'his' : 'their',
+  };
 }
 
 /** The board item the Chief is asking about now, if any. */
@@ -151,7 +168,7 @@ function clone(g: GameState): GameState {
     claims: g.claims.slice(),
     fakes: g.fakes.slice(),
     fakesLeft: { ...g.fakesLeft },
-    chief: { ...g.chief, board: g.chief.board.slice(), toAsk: g.chief.toAsk.slice() },
+    chief: { ...g.chief, board: g.chief.board.slice(), toAsk: g.chief.toAsk.slice(), done: (g.chief.done ?? []).slice() },
     cleared: g.cleared.slice(),
     pending: g.pending.slice(),
     processed: g.processed.slice(),
@@ -194,12 +211,14 @@ function clearGuard(s: GameState, id: string, t: number, why: string) {
 /** A line goes on air: check it against the facts, fire rumor routes, schedule the next hop. */
 function airLine(s: GameState, line: RadioLine, r: () => number) {
   s.processed.push(line.id);
-  const c = line.claims?.[0];
-  if (!c || (line.kind !== 'relay' && line.kind !== 'fake')) return;
+  const cs = line.claims ?? [];
+  if (!cs.length || (line.kind !== 'relay' && line.kind !== 'fake')) return;
 
-  // A listener who knows the fact calls it out, and the rumor dies there.
-  const res = checkClaim(s.world, c, s.radio.filter(l => l.t <= line.t));
-  if (res.verdict === 'false' && res.factKey) {
+  // A listener who knows the fact calls out any false part of the line, and the rumor dies there.
+  const before = s.radio.filter(l => l.t <= line.t);
+  for (const c of cs) {
+    const res = checkClaim(s.world, c, before);
+    if (res.verdict !== 'false' || !res.factKey) continue;
     const knower = line.heardBy
       .map(id => getGuard(s.world, id)!)
       .find(g => g && (res.factKey!.startsWith('radio:') || g.knows.includes(res.factKey!)));
@@ -213,7 +232,7 @@ function airLine(s: GameState, line: RadioLine, r: () => number) {
 
   // Rumor routes: the final version reaches a guard who takes the speaker's word.
   for (const route of s.world.rumorRoutes) {
-    if (s.routesFired.includes(route.id) || !isRouteFinal(route, c)) continue;
+    if (s.routesFired.includes(route.id) || !cs.some(c => isRouteFinal(route, c))) continue;
     const unlocker = getGuard(s.world, route.unlocksGuard)!;
     if (line.from === unlocker.id || unlocker.trusts.includes(line.from)) {
       s.routesFired.push(route.id);
@@ -221,18 +240,22 @@ function airLine(s: GameState, line: RadioLine, r: () => number) {
     }
   }
 
-  s.pending.push(...relay(s.world, line, line.t, r));
+  s.pending.push(...relay(s.world, line, line.t, r, who(s)));
 }
 
 function wakeChief(s: GameState) {
-  const fresh = buildBoard(s.world, s.radio, s.claims, s.fakes);
-  const known = new Set(s.chief.board.map(b => b.contradiction));
-  for (const item of fresh) if (!known.has(item.contradiction)) s.chief.board.push(item);
-  const unasked = s.chief.board.map((_, i) => i).filter(i => i >= s.chief.asked);
-  s.chief.toAsk = unasked.slice(0, CHIEF_QUESTIONS);
+  const done = new Set(s.chief.done ?? []);
+  const known = new Set(s.chief.board.map(b => b.key ?? b.contradiction));
+  for (const item of buildBoard(s.world, s.radio, s.claims, s.fakes, who(s))) {
+    const k = item.key ?? item.contradiction;
+    if (!known.has(k) && !done.has(k)) { s.chief.board.push(item); known.add(k); }
+  }
+  s.chief.board = s.chief.board.map(b => ({ ...b, tries: 0, lastReason: undefined, lastAnswer: undefined }));
+  s.chief.toAsk = s.chief.board.map((_, i) => i).slice(0, CHIEF_QUESTIONS);
   s.chief.awake = true;
+  s.chief.wakes = (s.chief.wakes ?? 0) + 1;
   if (s.chief.toAsk.length === 0) {
-    // Nothing pinned, but he is up now: one question about who you are, graded against tonight's facts.
+    // Nothing on him yet, but he is up now: one question about who you are, graded against tonight's facts.
     s.chief.board.push(coverQuestion(s.t));
     s.chief.toAsk = [s.chief.board.length - 1];
     s.radio.push({ id: `chief-${s.t}`, t: s.t, from: 'chief', text: `Chief: Who woke me? Bring me ${who(s).noun}.`, kind: 'chief', claimIds: [], version: 0, heardBy: s.world.guards.map(x => x.id) });
@@ -264,13 +287,33 @@ function checkWake(s: GameState) {
 
 // ---------- The player's story on the radio ----------
 
-/** True if a version of something the player said has reached this guard on the radio and nobody has called it a lie. */
+/**
+ * Is this something the player said a story that can spread? It has to be the kind a rumor route
+ * starts from (who sent you, who you are with, who cleared you) and nobody in the building can know it is false.
+ */
+export function isStoryClaim(world: World, c: Claim): boolean {
+  if (!world.rumorRoutes.some(r => r.seedClaimType === c.type)) return false;
+  return checkClaim(world, c, []).verdict === 'unknown';
+}
+
+/** Root ids of what the player said that counts as a story. */
+export function storyRoots(g: GameState): Set<string> {
+  return new Set(g.claims.filter(c => c.speaker === 'player' && (c.rootId ?? c.id) === c.id && isStoryClaim(g.world, c)).map(c => c.id));
+}
+
+/** True once a story of the player's is out on the radio and nobody has called it a lie. */
+export function storyOnAir(g: GameState): boolean {
+  const mine = storyRoots(g);
+  return g.radio.some(l => l.kind === 'relay' && !g.flagged.includes(l.id) && (l.claims ?? []).some(c => mine.has(c.rootId ?? c.id)));
+}
+
+/** True if a version of the player's story has reached this guard on the radio and nobody has called it a lie. */
 export function heardStory(g: GameState, guardId: string): boolean {
-  const mine = new Set(g.claims.filter(c => c.speaker === 'player').map(c => c.rootId ?? c.id));
+  const mine = storyRoots(g);
   return g.radio.some(l =>
     (l.kind === 'relay' || l.kind === 'fake') &&
     !g.flagged.includes(l.id) &&
-    (l.claims ?? []).some(c => mine.has(c.rootId ?? c.id) || mine.has(c.id)) &&
+    (l.claims ?? []).some(c => mine.has(c.rootId ?? c.id)) &&
     (l.heardBy.includes(guardId) || (l.carriers ?? []).includes(guardId) || l.from === guardId));
 }
 
@@ -473,21 +516,53 @@ export function sendFake(g: GameState, asUnit: string, text: string, claims: Cla
   return { state: s, ok: true, reason: `Sent in ${guard.name}'s voice.` };
 }
 
-/** Answer the Chief's current question. Code grades it. Two misses: lockdown. */
-export function answerChief(g: GameState, answerClaims: Claim[]): { state: GameState; pass: boolean; reason: string; item?: BoardItem } {
+export interface ChiefAnswer {
+  state: GameState;
+  /** The answer held up. */
+  pass: boolean;
+  /** Plain reason from the grader (for the Chief's reaction, not to show raw). */
+  reason: string;
+  /** The question that was answered. */
+  item?: BoardItem;
+  /** He went back to sleep after this answer (only ever after a pass with nothing left to ask). */
+  sleeping: boolean;
+  /** Second miss: the building locks down and the run is over. */
+  lockdown: boolean;
+  /** He is still awake and asks again: a follow up on the same thing after a miss, or his next question after a pass. */
+  next?: BoardItem;
+}
+
+/**
+ * Answer the Chief's current question. Code grades it.
+ * Pass: the item leaves his board; he asks the next one or, with nothing left, goes back to sleep.
+ * Miss: he stays awake and presses the same point again. Two misses: lockdown.
+ */
+export function answerChief(g: GameState, answerClaims: Claim[]): ChiefAnswer {
   const item = currentQuestion(g);
-  if (!item) return { state: g, pass: true, reason: 'The Chief is not asking anything.' };
+  if (!item) return { state: g, pass: true, reason: 'The Chief is not asking anything.', sleeping: !g.chief.awake, lockdown: g.outcome === 'caught' };
   const s = clone(g);
   const grade = gradeAnswer(s.world, item, answerClaims, s.fakes, s.radio);
   s.claims.push(...answerClaims.map(c => ({ ...c, speaker: 'player' as const })));
-  s.chief.toAsk.shift();
-  s.chief.asked += 1;
-  if (!grade.pass) s.chief.misses += 1;
-  if (s.chief.misses >= CHIEF_MISSES_TO_LOCKDOWN) {
-    s.outcome = 'caught';
-    s.chief.awake = false;
-  } else if (s.chief.toAsk.length === 0) sleepChief(s);
-  return { state: s, ...grade, item };
+  const at = s.chief.toAsk[0];
+  if (grade.pass) {
+    s.chief.asked += 1;
+    s.chief.done.push(item.key ?? item.contradiction);
+    s.chief.board.splice(at, 1);
+    s.chief.toAsk = s.chief.toAsk.slice(1).map(i => (i > at ? i - 1 : i));
+    if (s.chief.toAsk.length === 0) sleepChief(s);
+  } else {
+    s.chief.misses += 1;
+    if (s.chief.misses >= CHIEF_MISSES_TO_LOCKDOWN) {
+      s.outcome = 'caught';
+      s.chief.awake = false;
+      s.chief.toAsk = [];
+    } else {
+      // He does not let it go: same point, asked again.
+      s.chief.board[at] = { ...item, tries: (item.tries ?? 0) + 1, lastReason: grade.reason, lastAnswer: [...new Set(answerClaims.map(c => c.raw))].join(' ') };
+    }
+  }
+  const lockdown = s.outcome === 'caught';
+  return { state: s, ...grade, item, sleeping: !lockdown && !s.chief.awake, lockdown, next: currentQuestion(s) };
 }
 
 /** Wake the Chief now if suspicion calls for it (use after pushing lines or claims from outside). */

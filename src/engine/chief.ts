@@ -2,7 +2,8 @@
 // an answer passes. The model only phrases his questions and reactions.
 import type { World } from './world.ts';
 import type { Claim } from './claims.ts';
-import type { RadioLine, FakeCall } from './radio.ts';
+import type { RadioLine, FakeCall, PlayerPronoun } from './radio.ts';
+import { claimPhrase, bare } from './radio.ts';
 import type { SuspicionState } from './suspicion.ts';
 import { checkClaim } from './claims.ts';
 import { guardName, findPerson } from './world.ts';
@@ -15,51 +16,98 @@ export function shouldWake(s: SuspicionState): boolean {
   return s.building >= WAKE_BUILDING || Object.values(s.perGuard).some(v => v >= WAKE_GUARD);
 }
 
-export interface BoardItem { lineIds: string[]; contradiction: string; factKey?: string }
+export interface BoardItem {
+  lineIds: string[];
+  /** What he would say about it, in plain words. Shown to the player. */
+  contradiction: string;
+  factKey?: string;
+  /** Stable identity, so an answered item never comes back. */
+  key?: string;
+  /** Misses on this item this wake: above 0 means he is pressing the same point again. */
+  tries?: number;
+  /** Why the last answer to it did not hold up. */
+  lastReason?: string;
+  /** What the player said in that answer (their own words). */
+  lastAnswer?: string;
+}
 
 /**
- * Woken with nothing pinned, the Chief still asks one question about the player's cover.
+ * Woken with nothing on you, the Chief still asks one question about your cover.
  * Graded like any other: the answer must hold something true about tonight and nothing false.
  */
 export function coverQuestion(t: number): BoardItem {
-  return { lineIds: [], contradiction: 'Nothing pinned yet. Who sent you up here tonight, and what are you here to do?', factKey: `cover:${t}` };
+  return { lineIds: [], contradiction: 'Who sent you up here tonight, and what are you here to do?', factKey: `cover:${t}`, key: `cover:${t}` };
 }
 
 const rootOf = (c: Claim) => c.rootId ?? c.id;
+const YOU: PlayerPronoun = { him: 'you', hes: 'you are', he: 'you', his: 'your', noun: 'you' };
+
+/** Staff full names to first names, the way the Chief talks. */
+function firstNames(world: World, text: string): string {
+  let out = text;
+  for (const p of world.staff) out = out.split(p.name).join(p.name.split(' ')[0]);
+  return out;
+}
+
+/** A claim as the Chief puts it back to you: "Bianca sent you", "you are with Apex Pest Control". */
+function toYou(world: World, c: Claim): string {
+  let t = claimPhrase(c, YOU, 'pronoun');
+  if (c.type === 'other') {
+    t = bare(c.raw || c.value)
+      .replace(/\bI'm\b|\bI am\b/gi, 'you are').replace(/\bI've\b/gi, 'you have').replace(/\bI\b/g, 'you')
+      .replace(/\bmy\b/gi, 'your').replace(/\bme\b/gi, 'you').replace(/\bmyself\b/gi, 'yourself');
+  }
+  t = t.replace(/\byou is\b/g, 'you are').replace(/\byou was\b/g, 'you were');
+  return firstNames(world, t);
+}
 
 /** Code finds every contradiction the Chief can pin: false facts on air, fake calls, and stories that do not match. */
-export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fakes: FakeCall[]): BoardItem[] {
+export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fakes: FakeCall[], who?: PlayerPronoun): BoardItem[] {
+  void who;
   const facts: BoardItem[] = [];
   const seen = new Set<string>();
+  const real = radio.filter(l => l.kind !== 'fake');
+  const reason = (r: string) => firstNames(world, r);
 
-  // 1. Lines on air that break a fact. One item per rumor chain and fact.
+  // 1. Lines on air with something false in them. One item per fact, however many guards repeated it.
   for (const line of radio) {
-    const c = line.claims?.[0];
-    if (!c || (line.kind !== 'relay' && line.kind !== 'fake')) continue;
-    const res = checkClaim(world, c, radio.filter(l => l.kind !== 'fake'));
-    if (res.verdict !== 'false') continue;
-    const key = `${rootOf(c)}|${res.factKey}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    facts.push({ lineIds: [line.id], contradiction: `${guardName(world, line.from)} said on the radio: "${c.raw}". ${res.reason}`, factKey: res.factKey });
+    if (line.kind !== 'relay' && line.kind !== 'fake') continue;
+    for (const c of line.claims ?? []) {
+      const res = checkClaim(world, c, real);
+      if (res.verdict !== 'false') continue;
+      const key = `fact:${res.factKey ?? rootOf(c)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const name = guardName(world, line.from);
+      const said = line.version === 0 && line.kind === 'relay'
+        ? `You told ${name} that ${toYou(world, c)}.`
+        : `${name} heard on the radio that ${toYou(world, c)}.`;
+      facts.push({ lineIds: [line.id], contradiction: `${said} ${reason(res.reason)}`, factKey: res.factKey, key });
+    }
   }
   // Player claims that never went on air.
   const onAir = new Set(radio.flatMap(l => l.claimIds));
   for (const c of claims) {
     if (c.speaker !== 'player' || onAir.has(c.id)) continue;
-    const res = checkClaim(world, c, radio.filter(l => l.kind !== 'fake'));
-    if (res.verdict === 'false' && !seen.has(`${c.id}|${res.factKey}`)) {
-      seen.add(`${c.id}|${res.factKey}`);
-      facts.push({ lineIds: [], contradiction: `You said "${c.raw}". ${res.reason}`, factKey: res.factKey });
-    }
+    const res = checkClaim(world, c, real);
+    if (res.verdict !== 'false') continue;
+    const key = `fact:${res.factKey ?? c.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    facts.push({ lineIds: [], contradiction: `You said that ${toYou(world, c)}. ${reason(res.reason)}`, factKey: res.factKey, key });
   }
 
   // 2. Fake calls: not in the unit's own log.
-  const fakeItems: BoardItem[] = fakes.map(f => ({
-    lineIds: [f.id],
-    contradiction: `${guardName(world, f.asUnit)} "called in", but ${world.guards.find(g => g.id === f.asUnit)?.woman ? 'she' : 'he'} never made that call.`,
-    factKey: `fake:${f.id}`,
-  }));
+  const fakeItems: BoardItem[] = fakes.map(f => {
+    const g = world.guards.find(x => x.id === f.asUnit);
+    const he = g?.woman ? 'She' : 'He';
+    return {
+      lineIds: [f.id],
+      contradiction: `Somebody called in on ${guardName(world, f.asUnit)}'s radio. ${he} never made that call.`,
+      factKey: `fake:${f.id}`,
+      key: `fake:${f.id}`,
+    };
+  });
 
   // 3. Stories that do not match: two different answers to the same question about you.
   const stories: BoardItem[] = [];
@@ -76,7 +124,7 @@ export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fa
     if (m.size < 2) continue;
     const [a, b] = [...m.values()];
     const lineIds = radio.filter(l => l.claimIds.includes(a.id) || l.claimIds.includes(b.id)).map(l => l.id);
-    stories.push({ lineIds, contradiction: `Two stories: "${a.raw}" and "${b.raw}". Both can't be true.`, factKey: `story:${type}` });
+    stories.push({ lineIds, contradiction: `First you said ${toYou(world, a)}. Then you said ${toYou(world, b)}. Which is it?`, factKey: `story:${type}`, key: `story:${type}` });
   }
 
   // Interleave so the first three questions cover different kinds of trouble.

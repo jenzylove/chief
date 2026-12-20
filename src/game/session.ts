@@ -64,24 +64,55 @@ export async function fakeCall(g: E.GameState, asUnit: string, text: string) {
   return E.sendFake(g, asUnit, text, claims);
 }
 
-/** The Chief phrases his question about the current board item. */
-export async function chiefAsk(g: E.GameState): Promise<string> {
+/**
+ * Who the Chief may name about this item: the people in its text and its radio lines, first names only.
+ * `others` is everyone else in the building, so the server can refuse a line that names them.
+ */
+export function chiefNames(g: E.GameState, item: E.BoardItem, answer = ''): { names: string[]; others: string[]; evidence: string[] } {
+  const evidence = item.lineIds.map(id => g.radio.find(l => l.id === id)?.text).filter((x): x is string => !!x);
+  // People in the question, its radio lines, and anyone the player just named.
+  const text = [item.contradiction, ...evidence, answer].join(' ');
+  const w = g.world;
+  const people = [
+    ...w.guards.map(x => x.name),
+    ...w.staff.flatMap(p => [p.name.split(' ')[0], p.name.split(' ').slice(-1)[0]]),
+    w.cleanerTonight.name.split(' ')[0],
+    'Agnes', 'Marcus', 'Sam', 'Jordan',
+  ];
+  const all = [...new Set(people)];
+  const names = all.filter(n => new RegExp(`\\b${n}\\b`).test(text));
+  return { names, others: all.filter(n => !names.includes(n)), evidence };
+}
+
+/** The Chief phrases his question about the current board item. Pass his last question when he is pressing again. */
+export async function chiefAsk(g: E.GameState, prev = ''): Promise<string> {
   const item = E.currentQuestion(g);
   if (!item) return '';
-  const evidence = item.lineIds.map(id => g.radio.find(l => l.id === id)?.text).filter(Boolean);
-  const r = await post('/api/chief', { mode: 'ask', contradiction: item.contradiction, evidence, cover: !!item.factKey?.startsWith('cover:') });
+  const { names, others, evidence } = chiefNames(g, item);
+  const r = await post('/api/chief', {
+    mode: 'ask', contradiction: item.contradiction, evidence, names, others,
+    cover: !!item.factKey?.startsWith('cover:'),
+    followUp: (item.tries ?? 0) > 0, lastReason: item.lastReason ?? '', lastAnswer: item.lastAnswer ?? '', prev,
+  });
   meter.add({ kind: 'chief', ...r.t });
   return r.text;
 }
 
-/** The player answers. Code grades it; the Chief only reacts to the grade. */
-export async function chiefAnswer(g: E.GameState, answer: string) {
+/**
+ * The player answers. Code grades it; the Chief only reacts to the grade.
+ * Result: pass, sleeping (he went back to sleep), lockdown (second miss, run over); otherwise he is still awake and asks again.
+ */
+export async function chiefAnswer(g: E.GameState, answer: string): Promise<E.ChiefAnswer & { text: string }> {
   const item = E.currentQuestion(g);
   const claims = answer.trim() ? await extract(g, answer, 'player') : [];
   const res = E.answerChief(g, claims);
   let text = '';
   if (item) {
-    const r = await post('/api/chief', { mode: 'react', contradiction: item.contradiction, answer: answer || '(silence)', pass: res.pass, reason: res.reason });
+    const { names, others, evidence } = chiefNames(g, item, answer);
+    const r = await post('/api/chief', {
+      mode: 'react', contradiction: item.contradiction, evidence, names, others,
+      answer: answer || '(silence)', pass: res.pass, reason: res.reason, sleeping: res.sleeping, lockdown: res.lockdown,
+    });
     meter.add({ kind: 'chief', ...r.t });
     text = r.text;
   }

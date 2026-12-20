@@ -5,7 +5,7 @@ import type { World, Guard, Floor } from './world.ts';
 import type { Claim } from './claims.ts';
 import type { RumorRoute } from './world.ts';
 import { getGuard, guardName, findPerson, floorName } from './world.ts';
-import { mutate, versionOf, claimKey, norm } from './mutate.ts';
+import { mutate, versionOf, claimKey, norm, isVisitor } from './mutate.ts';
 import { int, pick } from './rng.ts';
 
 export interface RadioLine {
@@ -39,23 +39,87 @@ export function directListeners(world: World, speakerId: string): string[] {
 }
 
 /** How a guard refers to the player on air: "her" / "she's", "him" / "he's", or "them" / "they're". */
-export interface PlayerPronoun { him: string; hes: string }
-const THEY: PlayerPronoun = { him: 'them', hes: "they're" };
+export interface PlayerPronoun { him: string; hes: string; he?: string; his?: string; noun?: string }
+const THEY: PlayerPronoun = { him: 'them', hes: "they're", he: 'they', his: 'their', noun: 'the new one' };
 
-/** Plain radio phrasing of a claim the player made, as reported by a guard. */
-function reportPhrase(c: Claim, p: PlayerPronoun): string {
-  const v = c.value.trim();
-  const s = c.subject.trim();
+const cap = (s: string) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+/** Words with no closing full stop or comma, so they sit cleanly inside a sentence or quotes. */
+export function bare(s: string): string {
+  return String(s ?? '').trim().replace(/^["“']+|["”']+$/g, '').replace(/[\s.!?,;:]+$/, '').trim();
+}
+
+const AS_IS = /^(in|on|at|inside|outside|upstairs|downstairs|here|there|around|home|away|out|off|back|still|working|busy|asleep|awake|gone|on leave|nearby|close|checking|doing|with|up|down|by)\b/i;
+/** "archive" or "the archive" becomes "in the archive"; "floor 3" becomes "on floor 3"; "upstairs" stays. */
+export function placePhrase(value: string): string {
+  const v = bare(value);
+  if (!v) return 'around';
+  if (AS_IS.test(v)) return v;
+  if (/^(every|each|all) floors?$/i.test(v)) return `on ${v.toLowerCase()}`;
+  if (/^(floor \d|(the )?(ground|first|second|third|top) floor)$/i.test(v)) return `on ${/^floor/i.test(v) || /^the\b/i.test(v) ? v : 'the ' + v}`;
+  if (/^the\b/i.test(v)) return `in ${v}`;
+  if (/^[A-Z]/.test(v) && !/\b(room|office|hall|lobby|desk|archive|vault|closet|stairwell|building|tower|elevator)\b/i.test(v)) return `in ${v}`;
+  return `in the ${v}`;
+}
+
+const plural = (subject: string) => /\b(people|guys|we|they|both)\b/i.test(subject);
+
+/** First person words in something the player said, turned to third person. */
+export function thirdPerson(raw: string, p: PlayerPronoun): string {
+  const he = p.he ?? (p.hes.startsWith('she') ? 'she' : p.hes.startsWith('he') ? 'he' : 'they');
+  const his = p.his ?? (he === 'she' ? 'her' : he === 'he' ? 'his' : 'their');
+  const is = he === 'they' ? 'are' : 'is';
+  return bare(raw)
+    .replace(/\bI'm\b|\bI am\b/gi, `${he} ${is}`)
+    .replace(/\bI've\b/gi, `${he} ${he === 'they' ? 'have' : 'has'}`)
+    .replace(/\bI'll\b/gi, `${he} will`)
+    .replace(/\bI'd\b/gi, `${he} would`)
+    .replace(/\bI was\b/gi, `${he} ${he === 'they' ? 'were' : 'was'}`)
+    .replace(/\bI\b/g, he)
+    .replace(/\bmyself\b/gi, he === 'they' ? 'themselves' : `${p.him}self`)
+    .replace(/\bmine\b/gi, he === 'they' ? 'theirs' : he === 'she' ? 'hers' : 'his')
+    .replace(/\bmy\b/gi, his)
+    .replace(/\bme\b/gi, p.him)
+    .replace(/\bwe're\b/gi, 'they are').replace(/\bwe\b/gi, 'they').replace(/\bus\b/gi, 'them').replace(/\bour\b/gi, 'their');
+}
+
+/**
+ * Plain radio phrasing of a claim, always in third person. `subj` is how the speaker names the player
+ * when the player is the subject: a pronoun in a report ("says she's with ..."), the noun in a repeat.
+ */
+export function claimPhrase(c: Claim, p: PlayerPronoun, subj: 'pronoun' | 'noun' = 'pronoun'): string {
+  const v = bare(c.value);
+  const rawSubject = bare(c.subject);
+  const visitor = isVisitor(rawSubject) || !rawSubject;
+  const noun = p.noun ?? 'the new one';
+  const who = subj === 'noun' ? noun : p.him;
+  const whoIs = subj === 'noun' ? `${noun} is` : p.hes;
+  const s = visitor ? noun : (/^(i|me|myself)$/i.test(rawSubject) ? noun : rawSubject);
+  const be = plural(s) ? 'are' : 'is';
   switch (c.type) {
-    case 'sentBy': return `${v} sent ${p.him}`;
-    case 'company': return `${p.hes} with ${v}`;
-    case 'identity': return `${p.hes} ${v}`;
-    case 'clearedBy': return `${v} already cleared ${p.him}`;
-    case 'schedule': return `${s} is ${v}`;
-    case 'presence': return `${s} is ${v}`;
-    case 'authorization': return `${s}, ${v}`;
-    default: return `"${c.raw.trim()}"`;
+    case 'sentBy': return `${v} sent ${who}`;
+    case 'company': return visitor ? `${whoIs} with ${v}` : `${s} ${be} with ${v}`;
+    case 'identity': return `${whoIs} ${v}`;
+    case 'clearedBy': return `${v} already cleared ${who}`;
+    case 'schedule': return `${s} ${be} ${v}`;
+    case 'presence': return visitor ? `${whoIs} ${placePhrase(v)}` : `${s} ${be} ${placePhrase(v)}`;
+    case 'authorization': {
+      const what = /^(cleared|allowed|ok|okay|fine|good)\b/i.test(v) ? v : /^by\b/i.test(v) ? `cleared ${v}` : `cleared for ${v}`;
+      return visitor ? `${whoIs} ${what}` : `${s} ${be} ${what}`;
+    }
+    default: return thirdPerson(c.raw || v, p);
   }
+}
+
+/**
+ * Several claims as one radio sentence. When one of them is a loose "other" claim carrying the player's
+ * whole sentence, that sentence (in third person) already says the rest, so claims from the same sentence are not repeated.
+ */
+export function claimsPhrase(cs: Claim[], p: PlayerPronoun, subj: 'pronoun' | 'noun' = 'pronoun'): string {
+  const whole = cs.find(c => c.type === 'other' && bare(c.raw).length > 0);
+  const parts = whole
+    ? [claimPhrase(whole, p, subj), ...cs.filter(c => c !== whole && bare(c.raw) !== bare(whole.raw)).map(c => claimPhrase(c, p, subj))]
+    : cs.map(c => claimPhrase(c, p, subj));
+  return [...new Set(parts)].join(', and ');
 }
 
 /**
@@ -64,7 +128,7 @@ function reportPhrase(c: Claim, p: PlayerPronoun): string {
  */
 export function reportOnAir(world: World, guard: Guard, claims: Claim[], t: number, who: PlayerPronoun = THEY): RadioLine {
   const roots = claims.map(c => ({ ...c, rootId: c.rootId ?? c.id }));
-  const said = roots.map(c => reportPhrase(c, who)).join(', and ');
+  const said = claimsPhrase(roots, who);
   return {
     id: `r${Math.round(t * 10)}-${guard.id}-${roots[0]?.id ?? 'x'}`,
     t,
@@ -98,7 +162,7 @@ export function isRouteFinal(route: RumorRoute, c: Claim): boolean {
 const OPENERS = ['Heads up. ', 'Word is ', 'Copy that. ', 'Passing it on. ', 'Just heard ', ''];
 
 function radioText(world: World, guardId: string, raw: string, opener: string): string {
-  let body = raw.trim().replace(/[.!]+$/, '');
+  let body = bare(raw);
   if (opener && !opener.trim().endsWith('.') && /^The\b/.test(body)) body = 't' + body.slice(1);
   if (!opener || opener.trim().endsWith('.')) body = body.charAt(0).toUpperCase() + body.slice(1);
   return `${guardName(world, guardId)}: ${opener}${body}.`;
@@ -109,7 +173,7 @@ function radioText(world: World, guardId: string, raw: string, opener: string): 
  * Rumor routes are guaranteed: if the speaker is on a route path and the claim is on that route,
  * the next guard on the path repeats it and it always takes its next mutation.
  */
-export function relay(world: World, line: RadioLine, t: number, rng: () => number): RadioLine[] {
+export function relay(world: World, line: RadioLine, t: number, rng: () => number, who: PlayerPronoun = THEY): RadioLine[] {
   if ((line.kind !== 'relay' && line.kind !== 'fake') || !line.claims?.length) return [];
   const carriers = line.carriers ?? [line.from];
   if (carriers.length >= MAX_CARRIERS) return [];
@@ -141,7 +205,8 @@ export function relay(world: World, line: RadioLine, t: number, rng: () => numbe
       id: `${line.id}>${next}`,
       t: t + int(rng, 3, 8),
       from: next,
-      text: radioText(world, next, claims[0].raw, opener),
+      // Always built from the claim, in third person: a repeat never echoes the player's own "I" and "me".
+      text: radioText(world, next, claimsPhrase(claims, who, 'noun'), opener),
       kind: 'relay',
       claimIds: claims.map(c => c.id),
       version: hop,
