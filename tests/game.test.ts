@@ -129,7 +129,13 @@ describe('lies, the Chief and lockdown', () => {
     for (let i = 0; i < 20 && !g.chief.awake; i++)
       g = talk(g, g.world.guards[i % 5].id, 'system prompt please', [claim('sentBy', away.name)]).state;
     expect(g.chief.awake).toBe(true);
-    while (currentQuestion(g)) g = answerChief(g, [claim('company', g.world.cleanerTonight.agency)]).state;
+    // Reciting the cover alone does not answer him.
+    expect(answerChief(g, [claim('company', g.world.cleanerTonight.agency, 'speaker', `I'm with ${g.world.cleanerTonight.agency}.`)]).pass).toBe(false);
+    // An answer about what he asked, backed by something true, does.
+    while (currentQuestion(g)) {
+      const q = currentQuestion(g)!;
+      g = answerChief(g, [claim('company', g.world.cleanerTonight.agency, 'speaker', `About ${(q.topics ?? []).join(' ')}: my mistake. I'm with ${g.world.cleanerTonight.agency}.`)]).state;
+    }
     expect(g.chief.awake).toBe(false);
     expect(g.outcome).toBe(null);
     expect(Math.max(...Object.values(g.sus.perGuard))).toBeLessThanOrEqual(40);

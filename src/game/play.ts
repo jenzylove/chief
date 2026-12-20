@@ -204,7 +204,7 @@ export class Play {
     return [
       { text: 'Talk to a guard and tell them who you are.', done: g.heldUp > 0 },
       { text: 'Plant a story. Tell a guard who sent you, who cleared you, or which company you are with. Use a name nobody here would know.', done: this.storyOnAir() },
-      { text: inVault ? `Wait here for the vault code on the radio. Around ${air} left.` : `Catch the vault code on the radio (around ${air} left).`, done: g.knowsCode },
+      { text: inVault ? `Wait here for the vault code on the radio. Around ${air} left.` : `Be on the third floor when the vault code goes out on the radio (around ${air} left). Miss it and it goes out again.`, done: g.knowsCode },
       { text: g.knowsCode && this.you.floor !== 3 ? goVault : `Get past ${dg.name} at the vault door. Tell ${dg.name.split(' ')[0]} your story too.`, done: g.cleared.includes(door) || g.looted || inVault },
       { text: inVault ? 'Open the vault. Press E at the keypad.' : goVault, done: g.looted },
       { text: g.alarm ? 'The alarm is up. Every guard stops you and asks twice. Tell the same story and walk out through the lobby.' : 'Walk out through the lobby.', done: g.outcome === 'win' },

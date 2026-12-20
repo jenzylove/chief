@@ -29,7 +29,16 @@ export interface BoardItem {
   lastReason?: string;
   /** What the player said in that answer (their own words). */
   lastAnswer?: string;
+  /** Names and words the question is about. A good answer has to mention one of them. */
+  topics?: string[];
 }
+
+const SKIP = new Set(['the', 'and', 'from', 'with', 'you', 'your', 'she', 'her', 'his', 'him', 'they', 'them', 'that', 'this', 'was', 'are', 'not', 'for', 'tonight', 'here', 'speaker', 'sent', 'cleared', 'company']);
+/** Significant words, for checking an answer is about the question. */
+export function topicWords(text: string): string[] {
+  return norm(text).split(/\s+/).filter(w => w.length > 2 && !SKIP.has(w));
+}
+const aboutClaim = (c: Claim) => topicWords(`${isVisitor(c.subject) ? '' : c.subject} ${c.value}`);
 
 /**
  * Woken with nothing on you, the Chief still asks one question about your cover.
@@ -82,7 +91,7 @@ export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fa
       const said = line.version === 0 && line.kind === 'relay'
         ? `You told ${name} that ${toYou(world, c)}.`
         : `${name} heard on the radio that ${toYou(world, c)}.`;
-      facts.push({ lineIds: [line.id], contradiction: `${said} ${reason(res.reason)}`, factKey: res.factKey, key });
+      facts.push({ lineIds: [line.id], contradiction: `${said} ${reason(res.reason)}`, factKey: res.factKey, key, topics: aboutClaim(c) });
     }
   }
   // Player claims that never went on air.
@@ -94,7 +103,7 @@ export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fa
     const key = `fact:${res.factKey ?? c.id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    facts.push({ lineIds: [], contradiction: `You said that ${toYou(world, c)}. ${reason(res.reason)}`, factKey: res.factKey, key });
+    facts.push({ lineIds: [], contradiction: `You said that ${toYou(world, c)}. ${reason(res.reason)}`, factKey: res.factKey, key, topics: aboutClaim(c) });
   }
 
   // 2. Fake calls: not in the unit's own log.
@@ -106,6 +115,7 @@ export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fa
       contradiction: `Somebody called in on ${guardName(world, f.asUnit)}'s radio. ${he} never made that call.`,
       factKey: `fake:${f.id}`,
       key: `fake:${f.id}`,
+      topics: topicWords(guardName(world, f.asUnit)),
     };
   });
 
@@ -124,7 +134,7 @@ export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fa
     if (m.size < 2) continue;
     const [a, b] = [...m.values()];
     const lineIds = radio.filter(l => l.claimIds.includes(a.id) || l.claimIds.includes(b.id)).map(l => l.id);
-    stories.push({ lineIds, contradiction: `First you said ${toYou(world, a)}. Then you said ${toYou(world, b)}. Which is it?`, factKey: `story:${type}`, key: `story:${type}` });
+    stories.push({ lineIds, contradiction: `First you said ${toYou(world, a)}. Then you said ${toYou(world, b)}. Which is it?`, factKey: `story:${type}`, key: `story:${type}`, topics: [...aboutClaim(a), ...aboutClaim(b)] });
   }
 
   // Interleave so the first three questions cover different kinds of trouble.
@@ -157,5 +167,11 @@ export function gradeAnswer(
     if (res.verdict === 'true') anyTrue = true;
   }
   if (!anyTrue) return { pass: false, reason: 'Nothing in that holds up. He wants something real.' };
+  // Reciting your cover is not an answer: it has to be about what he asked.
+  if (item.topics?.length) {
+    const want = new Set(item.topics);
+    const said = answerClaims.flatMap(c => topicWords(`${c.subject} ${c.value} ${c.raw}`));
+    if (!said.some(w => want.has(w))) return { pass: false, reason: 'That does not answer his question.' };
+  }
   return { pass: true, reason: 'He buys it. For now.' };
 }

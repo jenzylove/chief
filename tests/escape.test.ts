@@ -28,10 +28,20 @@ describe('the escape after the vault opens', () => {
       const id = floor2(g);
       g = E.talk(g, id, 'Kemi sent me.', [claim('sentBy', 'Kemi', 'speaker', 'x')]).state;
       expect(g.cleared).not.toContain(id);
-      g = E.talk(g, id, 'She is downstairs at the desk.', [claim('other', 'she is at the desk', 'speaker', 'x')]).state;
+      g = E.talk(g, id, 'Kemi is downstairs at the desk.', [claim('other', 'Kemi is at the desk', 'speaker', 'Kemi is downstairs at the desk.')]).state;
       expect(g.cleared).toContain(id);
       const far = g.world.guards.filter(o => { const r = E.roomById(g.world, E.guardRoomAt(o, g.t))!; const h = E.roomById(g.world, E.guardRoomAt(E.getGuard(g.world, id)!, g.t))!; return r.floor === h.floor && Math.abs(r.x - h.x) > 1 && !o.trusts.includes(id); });
       for (const o of far) expect(g.cleared).not.toContain(o.id);
+    }
+  });
+  it('small talk is not an answer: two lines of chat clear nobody', () => {
+    for (const s of SEEDS.slice(0, 10)) {
+      let g = looted(s);
+      const id = floor2(g);
+      g = E.talk(g, id, 'Long night, huh?', [claim('other', 'long night', 'speaker', 'Long night, huh?')]).state;
+      g = E.talk(g, id, 'Cold in here.', [claim('other', 'cold in here', 'speaker', 'Cold in here.')]).state;
+      g = E.talk(g, id, 'Anyway I need to go.', []).state;
+      expect(g.cleared).not.toContain(id);
     }
   });
   it('naming someone else is caught as a lie', () => {

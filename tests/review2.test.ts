@@ -85,7 +85,8 @@ describe('2. his board, in his words', () => {
     expect(g.chief.awake).toBe(true);
     const key = E.currentQuestion(g)!.key;
     expect(key).toMatch(/^fact:/);
-    const r = E.answerChief(g, [claim('company', g.world.cleanerTonight.agency)]);
+    expect(E.answerChief(g, [claim('company', g.world.cleanerTonight.agency, 'speaker', `I'm with ${g.world.cleanerTonight.agency}.`)]).pass).toBe(false);
+    const r = E.answerChief(g, [claim('company', g.world.cleanerTonight.agency, 'speaker', `${away[0].name.split(' ')[0]} is away, my mistake. I'm with ${g.world.cleanerTonight.agency}.`)]);
     expect(r.pass).toBe(true);
     expect(r.state.chief.board.some(i => i.key === key)).toBe(false);
     let h = r.state;
