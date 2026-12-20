@@ -24,6 +24,9 @@ const usd = (n: number) => n < 0.01 ? `$${n.toFixed(5)}` : `$${n.toFixed(3)}`;
 
 const params = new URLSearchParams(location.search);
 const DEBUG = params.has('debug');
+// Phones and tablets: on screen buttons instead of keys. ?touch=1 forces it for testing.
+const TOUCH = params.has('touch') || matchMedia('(pointer: coarse)').matches;
+if (TOUCH) document.documentElement.classList.add('touch');
 const seed = params.get('seed') || new Date().toISOString().slice(0, 10);
 
 let play: Play | null = null;
@@ -79,7 +82,7 @@ const RULES: { h: string; p: string; cam: { x: number; floor: number; span: numb
   { h: 'The job', p: 'Get into the vault on the top floor of Meridian Tower and walk out before morning. Nobody knows who you are, so you talk your way in.', cam: { x: 2.5, floor: 2.3, span: 3.4 } },
   { h: 'The guards', p: 'They stop you and ask who you are. Type your answer. Lies about tonight get caught, so stick to what you know.', cam: { x: 1.5, floor: 1, span: 1.6 } },
   { h: 'The radio', p: "Tell one guard a story nobody can check. It goes out on the radio, and guards who hear it let you pass.", cam: { x: 2.0, floor: 2, span: 1.9 } },
-  { h: 'The vault', p: 'The code is read out once, with about {AIR} left on the clock. Catch it, reach the vault on floor 3, press E and type it. Then walk out the lobby.', cam: { x: 2.5, floor: 3, span: 1.4 }, red: true },
+  { h: 'The vault', p: 'The code is read out once, with about {AIR} left on the clock. Catch it, reach the vault on floor 3, ' + (TOUCH ? 'tap Use and type it' : 'press E and type it') + '. Then walk out the lobby.', cam: { x: 2.5, floor: 3, span: 1.4 }, red: true },
   { h: 'The Chief', p: 'Make the tower suspicious and he wakes up. Then you answer to him.', cam: { x: 1.45, floor: 3, span: 1.1 }, red: true },
 ];
 
@@ -205,11 +208,13 @@ async function title() {
   const wait = 1500 - (performance.now() - t0); if (wait > 0) await new Promise(r => setTimeout(r, wait));
   if (phase !== 'boot') return;
   phase = 'title';
-  document.getElementById('loader')!.innerHTML = `<button class="press" id="start">Click to start</button><div class="fwline">Every guard and the Chief speak live on Fireworks AI</div>`;
+  document.getElementById('loader')!.innerHTML = `<button class="press" id="start">${TOUCH ? 'Tap to start' : 'Click to start'}</button><div class="fwline">Every guard and the Chief speak live on Fireworks AI</div>`;
   document.getElementById('start')!.onclick = film;
 }
 
 function film() {
+  // Phones: go full screen and sideways on the first tap (Android; iPhone ignores it and shows the turn card instead).
+  if (TOUCH && !document.fullscreenElement) document.documentElement.requestFullscreen?.().then(() => (screen.orientation as unknown as { lock?: (o: string) => Promise<void> }).lock?.('landscape')).catch(() => {});
   sfx.unlock?.(); music.unlock(); music.start(); music.setTension(0.15);
   phase = 'film'; filmT = 0;
   document.getElementById('shade')!.className = 'shade';
@@ -304,6 +309,7 @@ function start(cover: Cover) {
   meter.calls.length = 0;
   lastSay = null; err = ''; overlay = 'none'; keypad = ''; chiefText = ''; chiefReact = ''; lastHud = ''; portraitFor = '-';
   play = new Play(seed, cover);
+  play.touch = TOUCH;
   play.onEvent = (kind) => {
     if (kind === 'stop') { music.sting('stop'); sfx.stinger?.(); renderTalk(); focusSay(); }
     if (kind === 'code') { music.sting('code'); sfx.squelch?.(); }
@@ -313,7 +319,7 @@ function start(cover: Cover) {
     if (kind === 'climb') sfx.footstep?.();
     if (kind === 'vault-enter') {
       const el = document.getElementById('intro'); if (!el) return;
-      el.innerHTML = `<div class="kicker">THE VAULT</div><h3>Press E at the keypad</h3><p>${play!.g.knowsCode ? 'Type the code you heard on the radio.' : 'The code has not aired yet. Wait here and listen to the radio.'}</p>`;
+      el.innerHTML = `<div class="kicker">THE VAULT</div><h3>${TOUCH ? 'Tap Use at the keypad' : 'Press E at the keypad'}</h3><p>${play!.g.knowsCode ? 'Type the code you heard on the radio.' : 'The code has not aired yet. Wait here and listen to the radio.'}</p>`;
       play!.notice = ''; // the card already says it; one message at a time
       el.classList.add('on', 'vaultcard'); setTimeout(() => el.classList.remove('on'), 5000);
     }
@@ -338,7 +344,11 @@ function start(cover: Cover) {
     </div>
     <div class="toast" id="toast"></div>
     <div class="intro" id="intro"></div>
-    <div class="keys inplay">A D walk · W S stairs · E talk and use · R spare radio · L radio · Tab whole tower</div>
+    ${TOUCH ? `<div class="pad" id="pad">
+      <div class="padl"><button data-hold="left" aria-label="Walk left">◀</button><button data-hold="right" aria-label="Walk right">▶</button></div>
+      <div class="padm"><button data-tap="up" aria-label="Stairs up">▲</button><button data-tap="down" aria-label="Stairs down">▼</button></div>
+      <div class="padr"><button data-hold="tower" class="sm">Tower</button><button data-tap="spare" class="sm">Spare</button><button data-tap="radio" class="sm">Radio</button><button data-tap="use" class="use">Use</button></div>
+    </div>` : `<div class="keys inplay">A D walk · W S stairs · E talk and use · R spare radio · L radio · Tab whole tower</div>`}
     <div id="overlay"></div>
   </div>`;
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
@@ -371,6 +381,7 @@ function start(cover: Cover) {
     e.stopPropagation();
   });
   document.getElementById('leave')!.onclick = leave;
+  wirePad();
   music.start(); music.setTension(0);
   renderAll();
 }
@@ -395,6 +406,7 @@ function frameTick(dt: number) {
   sideAcc += dt;
   if (play.g.radio.length !== before) { sfx.squelch?.(); renderSide(); }
   if (play.g.t !== t0 || sideAcc > 0.5) { sideAcc = 0; renderHud(); renderTalk(); }
+  if (TOUCH) renderPad();
 }
 
 // ---------- Talking ----------
@@ -570,14 +582,14 @@ function renderTalk() {
     meta.textContent = !play.busy && lastSay && lastSay.who === E.guardDisplayName(gu) ? lastSay.meta : '';
   } else {
     who.textContent = 'Nobody';
-    line.innerHTML = '<span class="meta">Walk up to a guard and press E, or wait for one to stop you.</span>';
+    line.innerHTML = `<span class="meta">Walk up to a guard and ${TOUCH ? 'tap them' : 'press E'}, or wait for one to stop you.</span>`;
     meta.textContent = '';
   }
   const pid = gu ? gu.id : '';
   if (pid !== portraitFor) { portraitFor = pid; drawPortrait(gu ? guardLook(gu) : null); }
   const inp = document.getElementById('say') as HTMLInputElement;
   inp.disabled = !c || play.busy;
-  inp.placeholder = c ? (c.stop && !c.answered ? `${gu!.name} wants an answer. Type it and press Enter` : `Say something to ${gu!.name}`) : '';
+  inp.placeholder = c ? (c.stop && !c.answered ? `${gu!.name} wants an answer. Type it and ${TOUCH ? 'tap Say' : 'press Enter'}` : `Say something to ${gu!.name}`) : '';
   (document.getElementById('go') as HTMLButtonElement).disabled = !c || play.busy;
   (document.getElementById('leave') as HTMLButtonElement).disabled = !c || (c.stop && !c.answered);
   const tt = `${play.notice ? esc(play.notice) : ''}${err ? ` <span class="err">${esc(err)}</span>` : ''}`;
@@ -605,9 +617,10 @@ function renderOverlay() {
       <div class="kptitle">VAULT · FLOOR 3</div>
       <div class="kpscreen">${(keypad + '____').slice(0, 4).split('').join(' ')}</div>
       <div class="kpgrid">${['1', '2', '3', '4', '5', '6', '7', '8', '9', 'C', '0', 'OK'].map(k => `<button data-k="${k}" class="${k === 'OK' ? 'ok' : k === 'C' ? 'clr' : ''}">${k}</button>`).join('')}</div>
-      <div class="meta">${g.knowsCode ? 'You heard the code on the radio.' : 'You have not heard the code yet. A wrong code beeps, and floor 3 hears it.'} Esc to step back.</div>
+      <div class="meta">${g.knowsCode ? 'You heard the code on the radio.' : 'You have not heard the code yet. A wrong code beeps, and floor 3 hears it.'}${TOUCH ? '' : ' Esc to step back.'}</div>${TOUCH ? '<button class="ghost kpback" id="kpback">Step back</button>' : ''}
     </div></div>`;
     ov.querySelectorAll<HTMLButtonElement>('[data-k]').forEach(b => b.onclick = () => pressKey(b.dataset.k!));
+    const kb = document.getElementById('kpback'); if (kb) kb.onclick = () => { overlay = 'none'; keypad = ''; renderAll(); };
   } else if (overlay === 'fake') {
     const floor = play.you.floor;
     const units = g.world.guards.filter(x => x.floor === floor);
@@ -638,6 +651,52 @@ function renderOverlay() {
     document.getElementById('ansgo')!.onclick = () => answer(ans.value);
     if (!chiefBusy) ans.focus();
   } else if (overlay !== 'end') ov.innerHTML = '';
+}
+
+// ---------- Touch ----------
+
+function bindHold(el: HTMLElement, down: () => void, up: () => void) {
+  el.addEventListener('pointerdown', e => { e.preventDefault(); try { el.setPointerCapture(e.pointerId); } catch { /* synthetic pointer */ } el.classList.add('down'); down(); });
+  const end = () => { if (!el.classList.contains('down')) return; el.classList.remove('down'); up(); };
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end); el.addEventListener('lostpointercapture', end);
+}
+function bindTap(el: HTMLElement, fn: () => void) {
+  el.addEventListener('pointerdown', e => { e.preventDefault(); el.classList.add('down'); fn(); });
+  const end = () => el.classList.remove('down');
+  el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+}
+function useAction() {
+  if (!play || overlay !== 'none') return;
+  const r = play.tryInteract();
+  if (r === 'keypad') { overlay = 'keypad'; keypad = ''; renderOverlay(); }
+  if (r === 'talk') { renderTalk(); focusSay(); }
+}
+function wirePad() {
+  const pad = document.getElementById('pad'); if (!pad || !play) return;
+  pad.querySelectorAll<HTMLElement>('[data-hold]').forEach(b => {
+    const dir = b.dataset.hold!;
+    if (dir === 'tower') bindHold(b, () => { overview = true; }, () => { overview = false; });
+    else bindHold(b, () => play?.keys.add(dir), () => play?.keys.delete(dir));
+  });
+  pad.querySelectorAll<HTMLElement>('[data-tap]').forEach(b => bindTap(b, () => {
+    if (!play) return;
+    const a = b.dataset.tap;
+    if (a === 'up') play.tryClimb(1);
+    else if (a === 'down') play.tryClimb(-1);
+    else if (a === 'use') useAction();
+    else if (a === 'radio' && overlay === 'none') toggleWalkie();
+    else if (a === 'spare' && overlay === 'none' && play.g.fakesLeft[play.you.floor] > 0) { overlay = 'fake'; renderOverlay(); }
+  }));
+}
+function renderPad() {
+  const pad = document.getElementById('pad'); if (!pad || !play) return;
+  const ps = play.padState();
+  const q = (s: string) => pad.querySelector<HTMLElement>(s);
+  q('[data-tap="spare"]')?.classList.toggle('off', !(play.g.fakesLeft[play.you.floor] > 0));
+  const use = q('[data-tap="use"]');
+  if (use) { const label = ps.use === 'talk' ? 'Talk' : ps.use === 'keypad' ? 'Keypad' : 'Use'; if (use.textContent !== label) use.textContent = label; use.classList.toggle('ready', !!ps.use); }
+  q('[data-tap="up"]')?.classList.toggle('ready', ps.up);
+  q('[data-tap="down"]')?.classList.toggle('ready', ps.down);
 }
 
 // ---------- Keyboard ----------

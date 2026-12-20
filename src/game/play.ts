@@ -85,6 +85,8 @@ export class Play {
   talks = 0;
   sharp = new Set<string>();
   keys = new Set<string>();
+  /** Phones: the on screen buttons carry the hints, so the scene draws none. */
+  touch = false;
   frozen = false;                // overlays (keypad, Chief, fake call) freeze the clock and movement
   busy = false;                  // a model call is in flight
   notice = '';
@@ -264,7 +266,7 @@ export class Play {
   }
 
   hint(): HintView | null {
-    if (this.convo || this.frozen) return null;
+    if (this.convo || this.frozen || this.touch) return null;
     const y = this.you;
     if (this.atVaultKeypad() && !this.g.looted) return { x: y.x, floor: y.floor, text: 'E  Use the keypad' };
     if (y.x >= SHAFT_MIN && y.x <= SHAFT_MAX) {
@@ -274,6 +276,14 @@ export class Play {
     const n = this.nearestGuard();
     if (n) return { x: y.x, floor: y.floor, text: `E  Talk to ${E.getGuard(this.g.world, n)!.name}` };
     return null;
+  }
+
+  /** What the Use button and the stairs buttons can do right now (phones). */
+  padState(): { use: 'talk' | 'keypad' | null; up: boolean; down: boolean } {
+    const y = this.you;
+    const inShaft = y.x >= SHAFT_MIN && y.x <= SHAFT_MAX;
+    const use = this.convo || this.frozen ? null : this.atVaultKeypad() && !this.g.looted ? 'keypad' : this.nearestGuard() ? 'talk' : null;
+    return { use, up: inShaft && y.floor < 3, down: inShaft && y.floor > 1 };
   }
 
   // ---------- Input ----------

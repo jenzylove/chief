@@ -640,6 +640,8 @@ interface Placed { a: ActorView; sx: number; sy: number; h: number; box: { x0: n
 export class Scene implements SceneAPI {
   private ctx: C2;
   private W = 0; H = 0; private dpr = 1;
+  /** CSS pixels per layout pixel (below 1 on short screens). */
+  private k = 1;
   private cam: Cam = { x: BW / 2, y: 400, s: 0.8 };
   private camReady = false;
   private base: HTMLCanvasElement | null = null;
@@ -677,8 +679,12 @@ export class Scene implements SceneAPI {
 
   resize() {
     const r = this.canvas.getBoundingClientRect();
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const W = Math.max(1, r.width), H = Math.max(1, r.height);
+    // Short screens (phones held sideways): lay the scene out as if the screen were taller, then draw it
+    // shrunk to fit, so bubbles, tags and the minimap keep their size relative to the world.
+    const k = r.height < 600 ? Math.max(0.6, r.height / 640) : 1;
+    this.k = k;
+    const dpr = Math.min(2, window.devicePixelRatio || 1) * k;
+    const W = Math.max(1, r.width / k), H = Math.max(1, r.height / k);
     if (W === this.W && H === this.H && dpr === this.dpr) return;
     this.W = W; this.H = H; this.dpr = dpr;
     this.canvas.width = Math.round(W * dpr); this.canvas.height = Math.round(H * dpr);
@@ -1881,6 +1887,7 @@ export class Scene implements SceneAPI {
   // ---------- hit testing ----------
 
   hit(mx: number, my: number): SceneHit {
+    mx /= this.k; my /= this.k;
     // the vault keypad, while it is still locked
     const v = this.v;
     if (v && !v.vaultOpen && !v.g?.looted && !v.ended && !v.g?.outcome) {

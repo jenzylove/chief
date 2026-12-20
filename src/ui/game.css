@@ -253,3 +253,64 @@ button.cta:hover { background: #fff; color: #000; filter: none; box-shadow: 0 6p
 .game:has(#overlay .keypad) .banner { z-index: 11; }
 
 #loader .fwline { pointer-events: none; margin-top: 14px; font: 400 12px var(--mono, 'Share Tech Mono', monospace); letter-spacing: .18em; text-transform: uppercase; color: rgba(232,236,245,.55); text-align: center; }
+
+/* ---------- Phones and tablets ---------- */
+.rotate { display: none; }
+html.touch, html.touch body { touch-action: manipulation; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; overscroll-behavior: none; }
+html.touch input { -webkit-user-select: text; user-select: text; }
+html.touch #scene { touch-action: none; }
+.pad { position: absolute; inset: auto 0 0 0; padding: 0 max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); display: flex; align-items: flex-end; gap: 12px; pointer-events: none; z-index: 5; }
+.pad > div { display: flex; gap: 10px; align-items: flex-end; pointer-events: auto; }
+.pad .padm { flex-direction: column; gap: 8px; }
+.pad .padr { margin-left: auto; }
+.pad button { width: 68px; height: 68px; border-radius: 50%; border: 2px solid rgba(241,238,230,.28); background: rgba(6,9,18,.62); color: var(--ink); font: 400 24px var(--display); display: grid; place-items: center; padding: 0; backdrop-filter: blur(4px); transition: transform .06s, background .06s; }
+.pad .padm button { width: 54px; height: 54px; font-size: 18px; }
+.pad button.sm { width: 58px; height: 58px; font: 400 13px var(--display); letter-spacing: .06em; text-transform: uppercase; }
+.pad button.use { width: 84px; height: 84px; font-size: 22px; letter-spacing: .06em; text-transform: uppercase; background: rgba(255,59,59,.28); border-color: rgba(255,59,59,.75); }
+.pad button.down { transform: scale(.92); background: rgba(241,238,230,.28); }
+.pad button.off { opacity: .3; }
+.game:has(.dialog.live) .pad, .game:has(.endscreen) .pad, .game:has(.overlay) .pad { display: none; }
+.kpback { justify-self: center; }
+html.touch .walkie { bottom: 112px; }
+html.touch .toast, html.touch .game:has(.dialog.live) .toast { bottom: 110px; }
+html.touch .dialog { top: 10px; bottom: auto; }
+html.touch .dialog.live { transform: translate(-50%, 0); }
+
+@media (max-height: 540px) {
+  .hud, .objectives, .banner, .intro, .walkie, .toast { zoom: .64; }
+  .dialog { zoom: .66; width: min(1100px, 140vw); }
+  .overlay > * { zoom: .62; }
+  .rule { zoom: .6; }
+  .select { zoom: .58; }
+  .titlecard { zoom: .78; }
+  .endscreen { zoom: .62; }
+  .pad button { width: 58px; height: 58px; }
+  .pad .padm button { width: 46px; height: 46px; }
+  .pad button.sm { width: 50px; height: 50px; font-size: 11px; }
+  .pad button.use { width: 72px; height: 72px; font-size: 19px; }
+  html.touch .walkie { bottom: 150px; }
+}
+
+@media (orientation: portrait) {
+  html.touch .rotate { display: flex; position: fixed; inset: 0; z-index: 100; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: #05070d; color: var(--ink); text-align: center; padding: 24px; }
+  .rotate b { font: 400 34px var(--display); letter-spacing: .03em; text-transform: uppercase; }
+  .rotate span { font: 14px var(--mono); color: var(--dim); letter-spacing: .08em; }
+  .rotate .phone { width: 46px; height: 80px; border: 3px solid var(--ink); border-radius: 10px; animation: turn 2.4s ease-in-out infinite; margin-bottom: 10px; }
+}
+@keyframes turn { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(-90deg); } }
+.filmbar { pointer-events: none; }
+html.touch .skip { bottom: auto; top: max(14px, env(safe-area-inset-top)); right: max(16px, env(safe-area-inset-right)); padding: 10px 18px; }
+html.touch .skip span { display: none; }
+@media (max-height: 540px) { .skip { bottom: auto; top: 12px; } }
+.pad button.use:not(.ready) { background: rgba(6,9,18,.62); border-color: rgba(241,238,230,.28); }
+.pad button.use.ready { animation: padready 1.2s ease-in-out infinite; }
+.pad .padm button.ready { border-color: var(--lamp); color: var(--lamp); box-shadow: 0 0 18px rgba(255,179,71,.45); }
+@keyframes padready { 50% { box-shadow: 0 0 26px rgba(255,59,59,.65); } }
+@media (max-height: 540px) {
+  .titlecard { zoom: 1; justify-content: flex-start; padding-top: 8vh; gap: 4px; }
+  .logo { font-size: 20vh; }
+  button.press { font-size: 22px; padding: 6px 18px; }
+  .loader { bottom: 5vh; gap: 4px; }
+  #loader .fwline { margin-top: 4px; font-size: 10px; }
+  .overlay:has(.keypad) { justify-content: flex-end; padding-right: 4vw; }
+}
