@@ -3,6 +3,7 @@ import * as E from './engine/index.ts';
 import { playerTurn, fakeCall, chiefAsk, chiefAnswer, meter } from './game/session.ts';
 import { BASELINE } from './game/cost.ts';
 import { GameAudio } from './game/audio.ts';
+import { Scene } from './ui/scene.ts';
 
 const app = document.getElementById('app')!;
 const audio = new GameAudio();
@@ -38,21 +39,37 @@ const CHALLENGE_SECONDS = 12;
 
 // ---------- Title ----------
 
+let demoTimer = 0;
 function title() {
-  clearInterval(timer);
+  clearInterval(timer); clearInterval(demoTimer);
   app.innerHTML = `
-  <div class="overlay"><div class="panel calm title">
-    <h1>Don't Wake the Chief</h1>
-    <div>You are inside an office tower at 3 am. Thirty guards share one radio. Everything you tell one guard, they repeat, and it changes as it travels.</div>
-    <div>Get the vault code off the radio, open the vault on floor 3, and walk out the lobby. If the building gets too suspicious, the Chief wakes up and checks every story against the radio log.</div>
-    <div class="meta">Tonight's building: ${esc(seed)}</div>
-    <div class="covers">
-      <button data-cover="cleaner"><b>The cleaner</b><br>Knows the cleaning agency and the badge rules.</button>
-      <button data-cover="tech"><b>The elevator tech</b><br>Knows the service company and tonight's schedule.</button>
-      <button data-cover="newhire"><b>The new hire</b><br>Knows the staff list and who is on leave.</button>
+  <div class="titlescreen">
+    <canvas id="scene"></canvas>
+    <div class="titletext">
+      <div class="kicker">3:00 AM · HALVERSON TOWER · ${esc(seed)}</div>
+      <h1>Don't Wake<br><span>the Chief</span></h1>
+      <p>Thirty guards share one radio. Tell one of them a story and he repeats it. It changes every time it travels.</p>
+      <p>Get the vault code off the radio, open the vault on floor 3, walk out the lobby. Make the building too suspicious and the Chief wakes up with every lie pinned to his board.</p>
+      <div class="pick">Pick your cover</div>
+      <div class="covers">
+        <button data-cover="cleaner"><b>The cleaner</b><br>Knows the cleaning agency and the badge rules.</button>
+        <button data-cover="tech"><b>The elevator tech</b><br>Knows the service company and tonight's schedule.</button>
+        <button data-cover="newhire"><b>The new hire</b><br>Knows the staff list and who is on leave.</button>
+      </div>
     </div>
-  </div></div>`;
-  app.querySelectorAll<HTMLButtonElement>('[data-cover]').forEach(b => b.onclick = () => start(b.dataset.cover as E.GameState['cover']));
+  </div>`;
+  // The real building, alive behind the title.
+  g = E.newGame(seed, 'cleaner');
+  const canvas = document.getElementById('scene') as HTMLCanvasElement;
+  scene = new Scene(canvas);
+  scene.showPlayer = false;
+  scene.sync(g);
+  const mine = scene;
+  let last = performance.now();
+  const raf = (t: number) => { if (scene !== mine) return; mine.frame(Math.min(0.05, (t - last) / 1000)); last = t; requestAnimationFrame(raf); };
+  requestAnimationFrame(raf);
+  demoTimer = window.setInterval(() => { if (scene !== mine) return; g = E.tick(g, 1); if (g.t > 200) g = E.newGame(seed, 'cleaner'); mine.sync(g); }, 1000);
+  app.querySelectorAll<HTMLButtonElement>('[data-cover]').forEach(b => b.onclick = () => { clearInterval(demoTimer); start(b.dataset.cover as E.GameState['cover']); });
 }
 
 function start(cover: E.GameState['cover']) {
@@ -60,7 +77,8 @@ function start(cover: E.GameState['cover']) {
   g = E.newGame(seed, cover);
   meter.calls.length = 0;
   target = null; lastSay = null; notice = ''; err = ''; sharpGuards = new Set(); seenLines = 0; talks = 0; challenge = null; seenInRoom = new Set();
-  chiefText = ''; chiefReact = ''; fakeOpen = false;
+  chiefText = ''; chiefReact = ''; fakeOpen = false; overlayKey = '';
+  scene = null; shell();
   render();
   clearInterval(timer);
   timer = window.setInterval(loop, 1000);
@@ -97,6 +115,7 @@ function challenges() {
     target = arrival.id;
     lastSay = { who: E.guardDisplayName(arrival), text: 'Hey. You. Who are you and what are you doing here?', meta: `Answer within ${CHALLENGE_SECONDS} seconds or he reports you.` };
     audio.stinger?.();
+    scene?.say(arrival.id, 'Hey. You. Who are you?', 'challenge');
   }
 }
 
@@ -120,18 +139,49 @@ function canWalk(from: E.Room, to: E.Room) {
   return from.x === 4 && to.x === 4 && Math.abs(from.floor - to.floor) === 1;
 }
 
-function walk(roomId: string) {
+// Click anywhere: you walk there room by room. Each step is a real move the guards can notice.
+let walkQueue: string[] = [];
+let walkTimer = 0;
+let walkFor: string | null = null;   // a guard you clicked: talk to him when you reach him
+
+function pathTo(fromId: string, toId: string): string[] {
+  const prev: Record<string, string | null> = { [fromId]: null };
+  const q = [fromId];
+  while (q.length) {
+    const c = q.shift()!;
+    if (c === toId) break;
+    const cr = E.roomById(g.world, c)!;
+    for (const n of g.world.rooms) if (canWalk(cr, n) && !(n.id in prev)) { prev[n.id] = c; q.push(n.id); }
+  }
+  const out: string[] = [];
+  for (let c: string | null = toId; c && c !== fromId; c = prev[c] ?? null) out.unshift(c);
+  return out;
+}
+
+function walk(roomId: string, forGuard: string | null = null) {
   if (busy || g.outcome || g.chief.awake) return;
-  const from = E.roomById(g.world, g.playerRoom)!;
-  const to = E.roomById(g.world, roomId)!;
-  if (!canWalk(from, to)) { notice = 'Too far. Walk one room at a time. The elevator and stairs are on the right.'; render(); return; }
+  walkFor = forGuard;
+  walkQueue = pathTo(g.playerRoom, roomId);
+  if (!walkQueue.length) { if (forGuard) pickGuard(forGuard); return; }
+  clearInterval(walkTimer);
+  stepWalk();
+  walkTimer = window.setInterval(stepWalk, 650);
+}
+
+function stepWalk() {
+  const next = walkQueue.shift();
+  if (!next || busy || g.outcome || g.chief.awake) { clearInterval(walkTimer); walkQueue = []; return; }
+  const from = g.playerRoom;
   const was = g.chief.awake;
-  const r = E.moveTo(g, roomId);
+  const r = E.moveTo(g, next);
   g = r.state;
   audio.footstep?.();
-  if (r.state.playerRoom !== from.id) { seenInRoom = new Set(E.guardsInRoom(g, g.playerRoom).map(x => x.id)); if (challenge) challenge = null; }
+  if (r.state.playerRoom !== from) { seenInRoom = new Set(E.guardsInRoom(g, g.playerRoom).map(x => x.id)); if (challenge) challenge = null; }
   notice = r.reason;
+  if (r.blocked) { walkQueue = []; clearInterval(walkTimer); }
   if (target && !E.guardsInRoom(g, g.playerRoom).some(x => x.id === target)) target = null;
+  if (walkFor && E.guardsInRoom(g, g.playerRoom).some(x => x.id === walkFor)) { walkQueue = []; clearInterval(walkTimer); target = walkFor; walkFor = null; setTimeout(() => (document.getElementById('say') as HTMLInputElement | null)?.focus(), 0); }
+  if (!walkQueue.length) clearInterval(walkTimer);
   afterState(was);
 }
 
@@ -151,8 +201,10 @@ async function say(text: string) {
   const was = g.chief.awake;
   try {
     const guard = E.getGuard(g.world, target)!;
+    scene?.say('you', text.trim());
     const t0 = Date.now();
     const { g: next, r } = await playerTurn(g, target, text.trim());
+    scene?.say(guard.id, r.reply, r.tier === 'sharp' ? 'sharpreply' : 'reply');
     g = spend(next, t0);
     talks++;
     if (challenge?.guard === guard.id) challenge = null;
@@ -200,7 +252,7 @@ async function wakeUp() {
 
 async function nextQuestion() {
   chiefText = ''; chiefBusy = true; render();
-  try { chiefText = await chiefAsk(g); } catch (e) { chiefText = E.currentQuestion(g)?.contradiction ? `Explain this: ${E.currentQuestion(g)!.contradiction}` : 'Explain yourself.'; }
+  try { chiefText = await chiefAsk(g); scene?.say('chief', chiefText, 'chief'); } catch (e) { chiefText = E.currentQuestion(g)?.contradiction ? `Explain this: ${E.currentQuestion(g)!.contradiction}` : 'Explain yourself.'; }
   chiefBusy = false;
   chiefDeadline = Date.now() + 30000;
   render();
@@ -232,132 +284,156 @@ setInterval(() => {
 }, 250);
 
 // ---------- Render ----------
+// The shell is built once per run; each part updates on its own so typing is never wiped.
+
+let scene: Scene | null = null;
+let overlayKey = '';
+
+function shell() {
+  app.innerHTML = `
+  <div class="game">
+    <div class="hud" id="hud"></div>
+    <canvas id="scene"></canvas>
+    <aside class="walkie"><div class="walkie-top"><span class="led"></span>CH 3 · NIGHT</div><div class="tabs"><button data-tab="radio">Radio</button><button data-tab="map">Lie map</button></div><div class="screen" id="radio"></div><div class="notes" id="notes"></div></aside>
+    <div class="dialog">
+      <div class="portrait" id="portrait"></div>
+      <div class="dbody">
+        <div class="who" id="who"></div>
+        <div class="say" id="sayline"></div>
+        <div class="meta" id="meta"></div>
+        <div class="row"><input id="say" autocomplete="off" placeholder="Click a guard in your room to talk"><button id="go">Say</button><button id="fake">Fake call</button></div>
+        <div class="meta" id="notice"></div>
+      </div>
+    </div>
+    <div id="overlay"></div>
+  </div>`;
+  const canvas = document.getElementById('scene') as HTMLCanvasElement;
+  scene = new Scene(canvas);
+  canvas.addEventListener('mousemove', e => { const r = canvas.getBoundingClientRect(); if (scene) { scene.hover = scene.hit(e.clientX - r.left, e.clientY - r.top); canvas.style.cursor = scene.hover ? 'pointer' : 'default'; } });
+  canvas.addEventListener('click', e => {
+    const r = canvas.getBoundingClientRect(); const h = scene?.hit(e.clientX - r.left, e.clientY - r.top);
+    if (!h) return;
+    if (h.kind === 'guard') { if (E.guardsInRoom(g, g.playerRoom).some(x => x.id === h.id)) pickGuard(h.id); else walk(E.guardRoomAt(E.getGuard(g.world, h.id)!, g.t), h.id); }
+    else walk(h.id);
+  });
+  app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(el => el.onclick = () => { tab = el.dataset.tab as typeof tab; render(); });
+  const inp = document.getElementById('say') as HTMLInputElement;
+  const go = () => { const v = inp.value; if (target && v.trim() && !busy) { inp.value = ''; say(v); } };
+  document.getElementById('go')!.onclick = go;
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  document.getElementById('fake')!.onclick = () => { fakeOpen = true; render(); };
+  let last = performance.now();
+  const mine = scene;
+  const raf = (t: number) => { if (scene !== mine) return; mine.frame(Math.min(0.05, (t - last) / 1000)); last = t; requestAnimationFrame(raf); };
+  requestAnimationFrame(raf);
+}
 
 function goal(): string {
   if (g.looted) return 'You have it. Get back to the Lobby on floor 1.';
   if (g.knowsCode) return 'The code is on air. Get into the Vault on floor 3. The door guard must clear you first.';
-  if (talks === 0 && !target) return 'Click a guard in your room, or walk to one. Tell them who you are.';
-  if (talks === 0) return 'Say something. Your cover notes are true. Anything else is a gamble.';
-  return 'Your words are travelling on the radio. Plant a story that reaches the vault door. The code airs at ' + mmss(g.world.vault.airAtSecond) + '.';
-}
-
-function guardChip(x: E.Guard) {
-  const s = Math.round(g.sus.perGuard[x.id] ?? 0);
-  const cls = ['g', x.deep ? 'deep' : '', g.cleared.includes(x.id) ? 'cleared' : '', s >= 60 ? 'hot' : '', sharpGuards.has(x.id) ? 'sharp' : '', heardFlash.has(x.id) ? 'heard' : '', target === x.id ? 'sel' : ''].join(' ');
-  return `<span class="${cls}" data-guard="${x.id}" title="${esc(E.guardDisplayName(x))}: ${esc(x.trait)}${x.item ? '. Carries ' + esc(x.item) : ''}. Suspicion ${s}">${x.unit} ${esc(x.name.split(' ')[0])}<i class="s" style="width:${Math.min(100, s)}%"></i></span>`;
-}
-
-function room(r: E.Room) {
-  const here = E.guardsInRoom(g, r.id);
-  const from = E.roomById(g.world, g.playerRoom)!;
-  const near = canWalk(from, r);
-  return `<div class="room ${r.restricted ? 'restricted' : ''} ${r.id === g.playerRoom ? 'here' : ''} ${near ? 'near' : ''}" data-room="${r.id}">
-    <div class="name">${esc(r.name)}${r.restricted ? ' · staff only' : ''}${r.id === E.VAULT_ROOM ? ' · VAULT' : ''}</div>
-    <div class="guards">${r.id === g.playerRoom ? '<span class="you">YOU</span>' : ''}${here.map(guardChip).join('')}</div>
-  </div>`;
+  if (talks === 0 && !target) return 'Click a guard to walk over. Click them again to talk.';
+  if (talks === 0) return 'Say who you are. Your cover notes are true. Anything else is a gamble.';
+  return 'Your story is travelling on the radio. Get it to the vault door. The code airs at ' + mmss(g.world.vault.airAtSecond) + '.';
 }
 
 function radioPanel() {
   if (tab === 'radio') {
     return g.radio.slice(-60).reverse().map(l => {
-      const cls = l.kind === 'fake' ? 'fake' : l.kind === 'chief' ? 'chief' : l.kind === 'code' ? 'code' : '';
+      const cls = l.kind === 'fake' ? 'fake' : l.kind === 'chief' ? 'chief' : l.kind === 'code' ? 'code' : l.kind === 'relay' ? 'relay' : '';
       const bad = g.flagged.includes(l.id) ? ' bad' : '';
       const mut = l.change ? ` <span class="mut" title="${esc(l.change)}">changed</span>` : '';
-      return `<div class="line ${cls}${bad}">[${mmss(l.t)}] ${esc(l.text)}${mut}</div>`;
+      return `<div class="line ${cls}${bad}"><span class="ts">${mmss(l.t)}</span> ${esc(l.text)}${mut}</div>`;
     }).join('') || '<div class="line">Static. Nobody is talking yet.</div>';
   }
   const roots = g.claims.filter(c => c.speaker === 'player' && !c.parentId);
   const chains = roots.map(c => E.lieChain(g.radio, c.id)).filter(ch => ch.length);
-  if (!chains.length) return '<div>Nothing you said has gone on air yet. Say something a guard cannot check.</div>';
-  return chains.map(ch => `<div><b>${esc(ch[0].raw)}</b>${ch.map(h => `<div class="hop ${g.flagged.includes(h.lineId) ? 'bad' : ''}">${mmss(h.t)} ${esc(h.unit)}: ${esc(h.text.replace(/^Unit \d+: /, ''))}${h.change ? ` <i>(${esc(h.change)})</i>` : ''}</div>`).join('')}</div>`).join('<hr>');
+  if (!chains.length) return '<div class="line">Nothing you said has gone on air yet. Tell a guard something he cannot check.</div>';
+  return chains.map(ch => `<div class="chain"><b>“${esc(ch[0].raw)}”</b>${ch.map(h => `<div class="hop ${g.flagged.includes(h.lineId) ? 'bad' : ''}"><span class="ts">${mmss(h.t)}</span> ${esc(h.unit)}: ${esc(h.text.replace(/^Unit \d+: /, ''))}${h.change ? ` <i>${esc(h.change)}</i>` : ''}</div>`).join('')}</div>`).join('');
 }
 
 function chiefOverlay() {
-  if (!g.chief.awake) return '';
   const item = E.currentQuestion(g);
-  const cards = g.chief.board.map((b, i) => `<div class="card" style="${E.currentQuestion(g) === b ? 'border-left-color:#fff' : ''}">${i + 1}. ${esc(b.contradiction)}${b.lineIds.map(id => g.radio.find(l => l.id === id)).filter(Boolean).map(l => `<div class="meta">${mmss(l!.t)} ${esc(l!.text)}</div>`).join('')}</div>`).join('');
-  return `<div class="overlay"><div class="panel">
-    <h2 style="margin:0">The Chief is awake.</h2>
-    <div class="meta">Misses: ${g.chief.misses} of ${E.CHIEF_MISSES_TO_LOCKDOWN}. Two misses and the building locks down. Survive his questions and he goes back to sleep.</div>
+  const cards = g.chief.board.map((b, i) => `<div class="card ${item === b ? 'now' : ''}"><b>${i + 1}</b> ${esc(b.contradiction)}${b.lineIds.map(id => g.radio.find(l => l.id === id)).filter(Boolean).map(l => `<div class="ev">${mmss(l!.t)} ${esc(l!.text)}</div>`).join('')}</div>`).join('');
+  return `<div class="overlay"><div class="panel chiefpanel">
+    <div class="chiefhead"><span class="bigz">!</span><div><h2>The Chief is awake.</h2><div class="meta">Two wrong answers and the building locks down. Get through his questions and he goes back to sleep.</div></div><div class="misses">${'●'.repeat(g.chief.misses)}${'○'.repeat(E.CHIEF_MISSES_TO_LOCKDOWN - g.chief.misses)}</div></div>
     <div class="board">${cards}</div>
-    ${chiefReact ? `<div class="meta">${esc(chiefReact)}</div>` : ''}
-    <div class="say"><b>Chief:</b> ${chiefBusy ? '...' : esc(chiefText || item?.contradiction)}</div>
-    <div class="row"><input id="ans" placeholder="Your answer. Code checks it against the radio log." ${chiefBusy ? 'disabled' : ''}><button id="ansgo" ${chiefBusy ? 'disabled' : ''}>Answer</button><span id="chief-clock" class="meta"></span></div>
+    ${chiefReact ? `<div class="react">${esc(chiefReact)}</div>` : ''}
+    <div class="say"><b>Chief:</b> ${chiefBusy ? '<span class="dots">...</span>' : esc(chiefText || item?.contradiction)}</div>
+    <div class="row"><input id="ans" autocomplete="off" placeholder="Your answer. Code checks it against the radio log." ${chiefBusy ? 'disabled' : ''}><button id="ansgo" ${chiefBusy ? 'disabled' : ''}>Answer</button><span id="chief-clock" class="clock"></span></div>
   </div></div>`;
 }
 
 function fakePanel() {
-  if (!fakeOpen) return '';
   const floor = E.roomById(g.world, g.playerRoom)!.floor;
   const units = g.world.guards.filter(x => x.floor === floor);
   return `<div class="overlay"><div class="panel calm">
-    <h2 style="margin:0">Fake radio call</h2>
-    <div class="meta">You grab a spare radio and speak as another guard. One per floor. Everyone on that guard's channel hears it, and the Chief can find it later.</div>
+    <h2>Fake radio call</h2>
+    <div class="meta">Grab a spare radio and speak as another guard. One per floor. His whole channel hears it, and the Chief can find it later.</div>
     <div class="row"><select id="fakeas">${units.map(x => `<option value="${x.id}">${esc(E.guardDisplayName(x))}</option>`).join('')}</select></div>
-    <div class="row"><input id="faketext" placeholder="What you say as them, for example: Dave sent the new cleaner up"><button id="fakego">Send</button><button id="fakeno">Cancel</button></div>
+    <div class="row"><input id="faketext" autocomplete="off" placeholder="What you say as them, for example: Dave sent the new cleaner up"><button id="fakego">Send</button><button id="fakeno">Cancel</button></div>
   </div></div>`;
 }
 
+function portrait(gu: E.Guard | null) {
+  if (!gu) return '';
+  const tone = ['#e8b48a', '#c68642', '#8d5524', '#f1c27d', '#a0663c'][gu.unit % 5];
+  return `<svg viewBox="0 0 64 64"><rect width="64" height="64" fill="#0b1020"/><rect x="14" y="40" width="36" height="30" rx="8" fill="${gu.deep ? '#3b4a7a' : '#2e3a5c'}"/><circle cx="32" cy="28" r="14" fill="${tone}"/><rect x="16" y="12" width="32" height="8" fill="${gu.deep ? '#c9a227' : '#1c243a'}"/><rect x="34" y="18" width="16" height="4" fill="${gu.deep ? '#c9a227' : '#1c243a'}"/><rect x="36" y="27" width="3" height="3" fill="#000"/></svg>`;
+}
+
 function render() {
-  if (!g) return;
+  if (!g || !scene) return;
+  scene.target = target; scene.sharp = sharpGuards; scene.sync(g);
   const left = E.RUN_SECONDS - g.t;
   const b = g.sus.building;
-  const z = b >= 55 ? 'awake' : b >= 35 ? 'fast' : '';
   const floor = E.roomById(g.world, g.playerRoom)!.floor;
   const tgt = target ? E.getGuard(g.world, target)! : null;
   const saved = meter.baseline > 0 ? Math.round((1 - meter.actual / meter.baseline) * 100) : 0;
-  const quick = E.coverSheet(g.world, g.cover);
-  app.innerHTML = `
-  <div class="hud">
-    <span class="timer">${mmss(left)}</span>
-    <span>Building <span class="bar"><i style="width:${Math.min(100, b / 70 * 100)}%"></i></span></span>
-    <span class="zzz ${z}">${g.chief.awake ? 'CHIEF AWAKE' : 'Z'.repeat(Math.max(1, 5 - Math.floor(b / 15)))}</span>
-    <span class="meta">${challenge ? `<b style="color:#ffb347">${esc(E.unitLabel(challenge.guard))} wants an answer: ${challenge.until - g.t} s</b>` : esc(goal())}</span>
-    <span class="meta" style="margin-left:auto" title="Same tokens priced at ${BASELINE.name}">This heist: ${usd(meter.actual)} on Fireworks vs ${usd(meter.baseline)} on ${BASELINE.name}${meter.calls.length ? ` · ${saved}% less · median reply ${(meter.medianMs / 1000).toFixed(1)} s` : ''}</span>
-  </div>
-  <div class="building">${[3, 2, 1].map(f => `<div class="floor"><div class="label">${f}</div>${g.world.rooms.filter(r => r.floor === f).map(room).join('')}</div>`).join('')}</div>
-  <div class="side">
-    <div class="radio" id="radio"><div class="row" style="margin-bottom:6px"><button data-tab="radio" ${tab === 'radio' ? 'disabled' : ''}>Radio</button><button data-tab="map" ${tab === 'map' ? 'disabled' : ''}>Lie map</button></div>${radioPanel()}</div>
-    <div class="liemap"><b>Your cover notes (true tonight)</b>${quick.map(q => `<div>${esc(q)}</div>`).join('')}<div style="margin-top:6px"><b>Fake calls left on floor ${floor}:</b> ${g.fakesLeft[floor]}</div></div>
-  </div>
-  <div class="talk">
-    <div class="who">${tgt ? `Talking to ${esc(E.guardDisplayName(tgt))}` : 'Nobody selected'}${tgt ? ` <span class="meta">${esc(tgt.trait)}</span>` : ''}</div>
-    <div class="say">${busy ? '<span class="meta">on the radio...</span>' : lastSay ? `<b>${esc(lastSay.who)}:</b> ${esc(lastSay.text)}` : ''}</div>
-    ${lastSay && !busy ? `<div class="meta">${esc(lastSay.meta)}</div>` : ''}
-    <div class="row"><input id="say" placeholder="${tgt ? 'Say something to them' : 'Pick a guard in your room first'}" ${tgt && !busy ? '' : 'disabled'}><button id="go" ${tgt && !busy ? '' : 'disabled'}>Say</button><button id="fake" ${g.fakesLeft[floor] > 0 && !busy ? '' : 'disabled'}>Fake call</button></div>
-    ${notice ? `<div class="meta">${esc(notice)}</div>` : ''}${err ? `<div class="err">${esc(err)}</div>` : ''}
-  </div>
-  ${chiefOverlay()}${fakePanel()}`;
-  wire();
-}
+  const z = Math.max(0, 1 - b / 70);
+  document.getElementById('hud')!.innerHTML = `
+    <span class="timer ${left <= 30 ? 'low' : ''}">${mmss(left)}</span>
+    <div class="sleep"><div class="sleeplabel">${g.chief.awake ? 'CHIEF AWAKE' : z > 0.6 ? 'The Chief is fast asleep' : z > 0.3 ? 'The Chief is stirring' : 'The Chief is about to wake'}</div><div class="sleepbar"><i style="width:${Math.round(z * 100)}%"></i></div></div>
+    <div class="goal">${challenge ? `<b class="warn">${esc(E.unitLabel(challenge.guard))} wants an answer: ${Math.max(0, challenge.until - g.t)} s</b>` : esc(goal())}</div>
+    <div class="cost" title="Same tokens priced at ${BASELINE.name}">This heist <b>${usd(meter.actual)}</b> on Fireworks<br>${usd(meter.baseline)} on ${BASELINE.name}${meter.calls.length ? ` · ${saved}% less` : ''}</div>`;
+  document.getElementById('radio')!.innerHTML = radioPanel();
+  app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(el => el.classList.toggle('on', el.dataset.tab === tab));
+  document.getElementById('notes')!.innerHTML = `<b>Your cover notes</b> <span class="meta">true tonight</span>${E.coverSheet(g.world, g.cover).map(q => `<div>${esc(q)}</div>`).join('')}<div class="fakes">Fake calls left on floor ${floor}: ${g.fakesLeft[floor]}</div>`;
+  document.getElementById('portrait')!.innerHTML = portrait(tgt);
+  document.getElementById('who')!.innerHTML = tgt ? `${esc(E.guardDisplayName(tgt))} <span class="trait">${esc(tgt.trait)}</span>` : 'Nobody';
+  document.getElementById('sayline')!.innerHTML = busy ? '<span class="dots">on the radio...</span>' : lastSay ? esc(lastSay.text) : (tgt ? '' : 'Click a guard to walk over, click again to talk.');
+  document.getElementById('meta')!.textContent = lastSay && !busy ? lastSay.meta : '';
+  document.getElementById('notice')!.innerHTML = `${notice ? esc(notice) : ''}${err ? `<span class="err">${esc(err)}</span>` : ''}`;
+  const inp = document.getElementById('say') as HTMLInputElement;
+  inp.disabled = !tgt || busy; inp.placeholder = tgt ? `Say something to ${tgt.name}` : 'Click a guard in your room to talk';
+  (document.getElementById('go') as HTMLButtonElement).disabled = !tgt || busy;
+  (document.getElementById('fake') as HTMLButtonElement).disabled = g.fakesLeft[floor] <= 0 || busy;
 
-function wire() {
-  app.querySelectorAll<HTMLElement>('[data-room]').forEach(el => el.onclick = e => { if (!(e.target as HTMLElement).closest('[data-guard]')) walk(el.dataset.room!); });
-  app.querySelectorAll<HTMLElement>('[data-guard]').forEach(el => el.onclick = () => pickGuard(el.dataset.guard!));
-  app.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach(el => el.onclick = () => { tab = el.dataset.tab as typeof tab; render(); });
-  const inp = document.getElementById('say') as HTMLInputElement | null;
-  const go = () => { if (inp) say(inp.value); };
-  document.getElementById('go')?.addEventListener('click', go);
-  inp?.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
-  document.getElementById('fake')?.addEventListener('click', () => { fakeOpen = true; render(); });
-  document.getElementById('fakeno')?.addEventListener('click', () => { fakeOpen = false; render(); });
-  document.getElementById('fakego')?.addEventListener('click', () => sendFakeCall((document.getElementById('fakeas') as HTMLSelectElement).value, (document.getElementById('faketext') as HTMLInputElement).value));
-  const ans = document.getElementById('ans') as HTMLInputElement | null;
-  const doAns = () => { if (ans) answer(ans.value); };
-  document.getElementById('ansgo')?.addEventListener('click', doAns);
-  ans?.addEventListener('keydown', e => { if (e.key === 'Enter') doAns(); });
-  if (fakeOpen) (document.getElementById('faketext') as HTMLInputElement | null)?.focus();
-  else if (g.chief.awake && !chiefBusy) ans?.focus();
+  const key = g.chief.awake ? `chief:${g.chief.toAsk.join()}:${chiefBusy}:${chiefText}:${chiefReact}` : fakeOpen ? 'fake' : '';
+  if (key !== overlayKey) {
+    overlayKey = key;
+    const ov = document.getElementById('overlay')!;
+    ov.innerHTML = g.chief.awake ? chiefOverlay() : fakeOpen ? fakePanel() : '';
+    const ans = document.getElementById('ans') as HTMLInputElement | null;
+    const doAns = () => { if (ans) answer(ans.value); };
+    document.getElementById('ansgo')?.addEventListener('click', doAns);
+    ans?.addEventListener('keydown', e => { if (e.key === 'Enter') doAns(); });
+    ans?.focus();
+    document.getElementById('fakeno')?.addEventListener('click', () => { fakeOpen = false; render(); });
+    document.getElementById('fakego')?.addEventListener('click', () => sendFakeCall((document.getElementById('fakeas') as HTMLSelectElement).value, (document.getElementById('faketext') as HTMLInputElement).value));
+    (document.getElementById('faketext') as HTMLInputElement | null)?.focus();
+  }
 }
 
 function end() {
   clearInterval(timer);
+  if (scene) { scene.sync(g); scene.frame(0); }
   const o = g.outcome;
   const head = o === 'win' ? 'You walked out with the vault.' : o === 'caught' ? 'Lockdown. The Chief caught you.' : 'Time is up. The day shift is arriving.';
   const models = Object.entries(meter.byModel()).map(([m, n]) => `${prettyModel(m)}: ${n} calls`).join('<br>');
   const saved = meter.baseline > 0 ? Math.round((1 - meter.actual / meter.baseline) * 100) : 0;
-  app.innerHTML = `<div class="overlay"><div class="panel ${o === 'win' ? 'calm' : ''}">
-    <h1 style="margin:0">${head}</h1>
+  const host = document.getElementById('overlay') ?? app;
+  overlayKey = 'end';
+  host.innerHTML = `<div class="overlay"><div class="panel endcard ${o === 'win' ? 'calm' : ''}">
+    <h1>${head}</h1>
     <div>Time ${mmss(g.t)} · you talked ${talks} times · lies on the board ${g.chief.board.length} · guards who cleared you ${g.cleared.length}</div>
     <div class="meta">This heist cost ${usd(meter.actual)} on Fireworks. The same tokens on ${BASELINE.name} would cost ${usd(meter.baseline)}${meter.calls.length ? ` (${saved}% less)` : ''}. Median guard reply ${(meter.medianMs / 1000).toFixed(1)} s.</div>
     <div class="meta">${models || 'No model calls.'}</div>
@@ -369,4 +445,4 @@ function end() {
 title();
 
 // Dev only: lets the headless playtest read state. Stripped from production builds.
-if (import.meta.env.DEV) (window as any).__chief = { get g() { return g; } };
+if (import.meta.env.DEV) (window as any).__chief = { get g() { return g; }, get scene() { return scene; } };
