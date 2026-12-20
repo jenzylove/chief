@@ -30,11 +30,11 @@ describe('makeWorld', () => {
     expect(JSON.stringify(makeWorld(SEED))).toBe(JSON.stringify(makeWorld(SEED)));
     expect(JSON.stringify(makeWorld('2026-12-21'))).not.toBe(JSON.stringify(w));
   });
-  it('airs the vault code between 90 and 150 seconds on every seed', () => {
+  it('airs the vault code between 70 and 100 seconds on every seed', () => {
     for (const s of SEEDS) {
       const v = makeWorld(s).vault;
-      expect(v.airAtSecond).toBeGreaterThanOrEqual(90);
-      expect(v.airAtSecond).toBeLessThanOrEqual(150);
+      expect(v.airAtSecond).toBeGreaterThanOrEqual(70);
+      expect(v.airAtSecond).toBeLessThanOrEqual(100);
       expect(v.code).toMatch(/^\d{4}$/);
     }
   });

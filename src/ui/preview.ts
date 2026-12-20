@@ -29,7 +29,7 @@ for (const [roomId, list] of byRoom) {
     actors.push({
       id: gu.id, x, floor: room.floor as Floor, facing: i % 2 ? -1 : 1, pose: poses[(gu.unit + i) % poses.length],
       look: guardLook(gu), label: String(gu.unit), name: E.guardLabel(gu), sus: sus < 40 ? sus : sus > 80 ? 72 : sus - 30,
-      cleared: gu.unit % 7 === 0, heardStory: gu.unit % 4 === 0, sharp: gu.unit % 11 === 0, selected: false, torch: room.restricted && i === 0,
+      cleared: gu.unit % 7 === 0, heardStory: gu.unit % 4 === 0, sharp: gu.unit % 11 === 0, selected: false, torch: room.restricted || sus >= 25,
     });
   });
 }
@@ -38,6 +38,7 @@ const youX = focusFloor === 1 ? 3.3 : focusFloor === 2 ? 2.6 : 2.25;
 const you: ActorView = {
   id: 'you', x: youX, floor: focusFloor, facing: -1, pose: 'walk', look: playerLook((q.get('cover') as any) ?? 'cleaner'),
   label: 'YOU', name: 'You, the night cleaner', sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false,
+  bag: flag('bag'),
 };
 actors.push(you);
 const awake = flag('awake') || flag('alarm');
@@ -47,9 +48,9 @@ actors.push({
 });
 // the guard you are talking to: nearest guard on your floor
 const near = actors.filter(a => a.floor === focusFloor && a.look.kind === 'guard').sort((a, b) => Math.abs(a.x - youX) - Math.abs(b.x - youX))[0];
-if (near) {
+if (near && !flag('nosel')) {
   near.selected = true; near.pose = 'talk';
-  you.x = near.x + (near.x > 3.5 ? -0.42 : 0.42);
+  you.x = near.x + (near.x > 3.5 ? -0.3 : 0.3);
   near.facing = near.x < you.x ? 1 : -1; you.facing = near.x < you.x ? -1 : 1; you.pose = 'talk';
   for (const a of actors) if (a !== near && a !== you && a.floor === you.floor && Math.abs(a.x - you.x) < 0.2) a.x += a.x < you.x ? -0.15 : 0.15;
 }
@@ -106,8 +107,10 @@ if (flag('lineup')) {
     const y2 = H * 0.92, gap2 = (W - 60) / (row2.length + 2.4);
     row2.forEach((gu, i) => drawCharacter(c, 30 + gap2 * (i + 0.5), y2, big, guardLook(gu), i === 2 ? 'stop' : 'idle', t + i * 0.5, 1));
     const px = 30 + gap2 * (row2.length + 0.4);
+    // the conversation gap the game uses: 0.3 room = 90 world units, characters are 158 tall
+    const cg = big * 90 / 158;
     drawCharacter(c, px, y2, big, guardLook(men[5] ?? men[0]), 'talk', t, 1);
-    drawCharacter(c, px + big * 0.62, y2, big, playerLook('newhire', '#8a5434', '#1b1512'), 'talk', t + 0.9, -1);
+    drawCharacter(c, px + cg, y2, big, playerLook((q.get('cover') as any) ?? 'newhire', '#8a5434', '#1b1512'), 'talk', t + 0.9, -1, { bag: flag('bag') });
     requestAnimationFrame(loop);
   };
   requestAnimationFrame(loop);
@@ -126,6 +129,11 @@ if (flag('lineup')) {
         ['DEEP, ' + (deepGuards[0].item ?? ''), guardLook(deepGuards[0]), 'talk'],
         ['DEEP, ' + (deepGuards[2].item ?? ''), guardLook(deepGuards[2]), 'stop'],
         ["THE CHIEF", chiefLook(), "alarm"],
+        ['CLEANER TALK', playerLook('cleaner'), 'talk'],
+        ['NEW HIRE WALK', playerLook('newhire', '#8a5434', '#1b1512'), 'walk'],
+        ['FLEECE', guardLook(g.world.guards.find(x => !x.deep && guardLook(x).outfit === 'fleece') ?? g.world.guards[0]), 'idle'],
+        ['WOMAN STOP', guardLook(g.world.guards.find(x => x.woman) ?? g.world.guards[0]), 'stop'],
+        ['BLAZER STOP', guardLook(g.world.guards.find(x => !x.woman && !x.deep && guardLook(x).outfit === 'blazer') ?? g.world.guards[0]), 'stop'],
       ];
   const cans: [HTMLCanvasElement, Look, Pose][] = [];
   for (const [name, look, pose] of items) {
@@ -141,7 +149,7 @@ if (flag('lineup')) {
       const c = cv.getContext('2d')!; const dpr = cv.width / 190;
       c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, 190, 320);
       const cart = look.cover === 'cleaner';
-      drawCharacter(c, cart ? 52 : 95, 300, 260, look, pose, t, 1);
+      drawCharacter(c, cart ? (pose === 'talk' ? 125 : 52) : 95, 300, 260, look, pose, t, 1, { bag: flag('bag') });
     }
     requestAnimationFrame(loop);
   };
@@ -158,9 +166,10 @@ if (flag('lineup')) {
     const v: ViewState = {
       g, actors, bubbles: bubbles(t), trails: trails(t),
       marker: { x: 2.47, floor: 3, label: 'The vault' },
-      hint: near ? { x: you.x, floor: you.floor, text: 'E  Talk to ' + near.name.split(', ').pop() } : null,
+      hint: near && !flag('nohint') ? { x: you.x, floor: you.floor, text: 'E  Talk to ' + near.name.split(', ').pop() } : null,
       focus: 'you', overview: flag('overview'), chiefCalm: awake ? 0 : Number(q.get('calm') ?? 0.7), chiefAwake: awake,
-      vaultOpen: flag('open'), alarm: flag('alarm'), t,
+      vaultOpen: flag('open'), alarm: flag('alarm'), t, torches: !flag('notorch'),
+      span: q.has('span') ? Number(q.get('span')) : undefined,
     };
     scene.render(v, dt);
     (window as any).__v = v;

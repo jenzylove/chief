@@ -11,7 +11,7 @@ Rules:
 - sentBy: who sent them (subject "speaker", value the person's full name if it matches a known name, else as said).
 - company: employer or agency (subject "speaker", value the company).
 - schedule: a claimed time or booking (subject the job e.g. "elevator maintenance", value the time e.g. "tonight").
-- clearedBy: someone already cleared them (subject "speaker", value like "Unit 3" or a person).
+- clearedBy: someone already cleared them (subject "speaker", value a guard's first name, a unit like "Unit 3", or a person).
 - authorization: a rule exception or badge claim (subject the rule, value the claimed state).
 - presence: someone is or was somewhere (subject the person, value the place).
 - other: any other checkable fact.
@@ -32,7 +32,7 @@ export async function POST(req: Request): Promise<Response> {
       temperature: 0,
       messages: [
         { role: 'system', content: SYSTEM },
-        { role: 'user', content: `Known names and units: ${names.join(', ')}\nLine: """${line}"""` },
+        { role: 'user', content: `Known names (staff, guards, agency): ${names.join(', ')}\nLine: """${line}"""` },
       ],
     });
     let claims: any[] = [];

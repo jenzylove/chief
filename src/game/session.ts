@@ -19,7 +19,7 @@ async function post(path: string, body: unknown): Promise<any> {
 }
 
 export function knownNames(w: E.World): string[] {
-  return [...w.staff.map(p => p.name), ...w.guards.map(g => `Unit ${g.unit}`), w.cleanerTonight.agency];
+  return [...w.staff.map(p => p.name), ...w.guards.map(g => g.name), w.cleanerTonight.agency];
 }
 
 let claimSeq = 0;
@@ -40,11 +40,16 @@ export async function playerTurn(g: E.GameState, guardId: string, line: string):
   const guard = E.getGuard(g.world, guardId)!;
   const claims = await extract(g, line, 'player');
   const res = E.talk(g, guardId, line, claims);           // code: check, score, suspicion, radio report
-  const heard = g.radio.filter(l => l.heardBy.includes(guardId) || l.from === guardId).slice(-5).map(l => l.text);
+  const heard = g.radio.filter(l => (l.heardBy.includes(guardId) || l.from === guardId) && l.kind !== 'code').slice(-5).map(l => l.text);
+  // Code's verdict steers the tone. A lie this guard has no way to spot feels like an unknown to him.
+  const felt = res.verdicts.map(v => (v.verdict === 'false' && v.factKey && !v.factKey.startsWith('radio:') && !guard.knows.includes(v.factKey) ? 'unknown' : v.verdict));
+  const verdict = felt.includes('false') ? 'false' : felt.includes('unknown') ? 'unknown' : felt.length ? 'true' : 'none';
   const gv = await post('/api/guard', {
-    tier: res.turn.tier, line, injection: res.injection, suspicion: Math.round(res.state.sus.perGuard[guardId] ?? 0), heard,
-    guard: { display: E.guardDisplayName(guard), trait: `${guard.woman ? 'a woman, ' : 'a man, '}${guard.trait}`, secret: guard.deep ? guard.secret : undefined, knows: guard.knows.map(k => `${k}: ${g.world.facts[k] ?? ''}`) },
-    verdicts: res.verdicts.map(v => ({ claim: `${v.claim.type} ${v.claim.value}`, verdict: v.verdict, reason: v.reason })),
+    tier: res.turn.tier, line, injection: res.injection, hostile: res.hostile, suspicion: Math.round(res.state.sus.perGuard[guardId] ?? 0), heard,
+    cleared: res.state.cleared.includes(guardId),
+    verdict,
+    guard: { display: guard.name, trait: `${guard.woman ? 'a woman, ' : 'a man, '}${guard.trait}`, secret: guard.deep ? guard.secret : undefined },
+    verdicts: res.verdicts.map((v, i) => ({ said: v.claim.value, verdict: felt[i], reason: felt[i] === 'false' ? v.reason : '' })),
   });
   meter.add({ kind: res.turn.tier === 'sharp' ? 'sharp' : 'guard', ...gv.t });
   return {
@@ -64,7 +69,7 @@ export async function chiefAsk(g: E.GameState): Promise<string> {
   const item = E.currentQuestion(g);
   if (!item) return '';
   const evidence = item.lineIds.map(id => g.radio.find(l => l.id === id)?.text).filter(Boolean);
-  const r = await post('/api/chief', { mode: 'ask', contradiction: item.contradiction, evidence });
+  const r = await post('/api/chief', { mode: 'ask', contradiction: item.contradiction, evidence, cover: !!item.factKey?.startsWith('cover:') });
   meter.add({ kind: 'chief', ...r.t });
   return r.text;
 }

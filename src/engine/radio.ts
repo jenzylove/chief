@@ -4,7 +4,7 @@
 import type { World, Guard, Floor } from './world.ts';
 import type { Claim } from './claims.ts';
 import type { RumorRoute } from './world.ts';
-import { getGuard, unitLabel, findPerson } from './world.ts';
+import { getGuard, guardName, findPerson, floorName } from './world.ts';
 import { mutate, versionOf, claimKey, norm } from './mutate.ts';
 import { int, pick } from './rng.ts';
 
@@ -38,15 +38,19 @@ export function directListeners(world: World, speakerId: string): string[] {
   return world.guards.filter(g => g.id !== s.id && (g.floor === s.floor || g.trusts.includes(s.id))).map(g => g.id);
 }
 
+/** How a guard refers to the player on air: "her" / "she's", "him" / "he's", or "them" / "they're". */
+export interface PlayerPronoun { him: string; hes: string }
+const THEY: PlayerPronoun = { him: 'them', hes: "they're" };
+
 /** Plain radio phrasing of a claim the player made, as reported by a guard. */
-function reportPhrase(c: Claim): string {
+function reportPhrase(c: Claim, p: PlayerPronoun): string {
   const v = c.value.trim();
   const s = c.subject.trim();
   switch (c.type) {
-    case 'sentBy': return `${v} sent them`;
-    case 'company': return `they're with ${v}`;
-    case 'identity': return `they're ${v}`;
-    case 'clearedBy': return `${v} already cleared them`;
+    case 'sentBy': return `${v} sent ${p.him}`;
+    case 'company': return `${p.hes} with ${v}`;
+    case 'identity': return `${p.hes} ${v}`;
+    case 'clearedBy': return `${v} already cleared ${p.him}`;
     case 'schedule': return `${s} is ${v}`;
     case 'presence': return `${s} is ${v}`;
     case 'authorization': return `${s}, ${v}`;
@@ -58,14 +62,14 @@ function reportPhrase(c: Claim): string {
  * A guard reports on air what the player just told him (version 0 of each claim).
  * Kind 'relay' so tick() passes it on, mutating as it goes.
  */
-export function reportOnAir(world: World, guard: Guard, claims: Claim[], t: number): RadioLine {
+export function reportOnAir(world: World, guard: Guard, claims: Claim[], t: number, who: PlayerPronoun = THEY): RadioLine {
   const roots = claims.map(c => ({ ...c, rootId: c.rootId ?? c.id }));
-  const said = roots.map(reportPhrase).join(', and ');
+  const said = roots.map(c => reportPhrase(c, who)).join(', and ');
   return {
     id: `r${Math.round(t * 10)}-${guard.id}-${roots[0]?.id ?? 'x'}`,
     t,
     from: guard.id,
-    text: `${unitLabel(guard.id)}: new face on ${guard.floor} says ${said}.`,
+    text: `${guard.name}: The new one on the ${floorName(guard.floor)} says ${said}.`,
     kind: 'relay',
     claimIds: roots.map(c => c.id),
     version: 0,
@@ -91,12 +95,13 @@ export function isRouteFinal(route: RumorRoute, c: Claim): boolean {
   return claimKey(c) === route.steps[route.steps.length - 1];
 }
 
-const OPENERS = ['Heads up. ', 'Word is ', 'Copy that. ', 'Relaying: ', 'FYI, ', ''];
+const OPENERS = ['Heads up. ', 'Word is ', 'Copy that. ', 'Passing it on. ', 'Just heard ', ''];
 
-function radioText(guardId: string, raw: string, opener: string): string {
+function radioText(world: World, guardId: string, raw: string, opener: string): string {
   let body = raw.trim().replace(/[.!]+$/, '');
   if (opener && !opener.trim().endsWith('.') && /^The\b/.test(body)) body = 't' + body.slice(1);
-  return `${unitLabel(guardId)}: ${opener}${body}.`;
+  if (!opener || opener.trim().endsWith('.')) body = body.charAt(0).toUpperCase() + body.slice(1);
+  return `${guardName(world, guardId)}: ${opener}${body}.`;
 }
 
 /**
@@ -136,7 +141,7 @@ export function relay(world: World, line: RadioLine, t: number, rng: () => numbe
       id: `${line.id}>${next}`,
       t: t + int(rng, 3, 8),
       from: next,
-      text: radioText(next, claims[0].raw, opener),
+      text: radioText(world, next, claims[0].raw, opener),
       kind: 'relay',
       claimIds: claims.map(c => c.id),
       version: hop,
@@ -150,7 +155,18 @@ export function relay(world: World, line: RadioLine, t: number, rng: () => numbe
 }
 
 /** The chain a claim id belongs to, root first, each hop with its version and what changed. */
+/** `unit` is the speaker's first name, as players see it. */
 export interface ChainHop { lineId: string; claimId: string; t: number; guard: string; unit: string; text: string; raw: string; version: number; change: string | null }
+
+/** The speaker name at the start of a radio line ("Rocco: ..."). */
+function speakerOf(text: string, fallback: string): string {
+  return text.match(/^([^:]{1,40}):/)?.[1] ?? fallback;
+}
+
+/** A radio line without its "Name: " prefix. */
+export function radioBody(text: string): string {
+  return text.replace(/^[^:]{1,40}:\s*/, '');
+}
 
 export function lieChain(radio: RadioLine[], claimId: string): ChainHop[] {
   const byId = new Map(radio.map(l => [l.id, l]));
@@ -167,7 +183,7 @@ export function lieChain(radio: RadioLine[], claimId: string): ChainHop[] {
       claimId: cur.claimIds[0] ?? '',
       t: cur.t,
       guard: cur.from,
-      unit: unitLabel(cur.from),
+      unit: speakerOf(cur.text, cur.from),
       text: cur.text,
       raw: c?.raw ?? cur.text,
       version: cur.version,

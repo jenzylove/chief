@@ -27,6 +27,7 @@ export interface Look {
   hairdo?: number;       // guards: hairstyle index (men 0 to 4, women 0 to 2)
   beard?: boolean;       // guards: short beard
   item?: string;         // deep guards: their signature item in words (draw something simple that fits, or skip)
+  tie?: boolean;         // guards in a blazer: a plain tie (false: open collar)
 }
 
 export type Pose = 'idle' | 'walk' | 'talk' | 'stop' | 'sleep' | 'alarm' | 'climb';
@@ -36,16 +37,17 @@ export interface ActorView {
   x: number;             // building x (see above)
   floor: Floor;
   facing: 1 | -1;
-  pose: Pose;            // 'stop': arm raised, halting the player. 'climb': on the stairs/elevator
+  pose: Pose;            // 'stop': one forearm out at chest height, palm to the player. 'climb': on the stairs/elevator
   look: Look;
-  label: string;         // short label over the head: "7" for Unit 7, "YOU"
+  label: string;         // "YOU" for the player; guards show their first name (from name) only when nearest the player
   name: string;          // full display name for hover: "Unit 7, Big Ray"
   sus: number;           // 0 to 100, this guard's suspicion of the player
   cleared: boolean;      // he has cleared the player: small green check when he is near the player
   heardStory: boolean;   // the player's story has reached him on the radio (not drawn overhead; the dialogue says it)
   sharp: boolean;        // last turn was escalated to the sharp model: purple glow
   selected: boolean;     // the player is talking to him
-  torch: boolean;        // he is shining a torch (wary, or in a staff only room)
+  torch: boolean;        // he may shine a torch (wary, or in a staff only room). The scene lights at most one per floor.
+  bag?: boolean;         // player only: a loot duffel over the shoulder (set after the vault is looted)
 }
 
 export type BubbleKind = 'talk' | 'reply' | 'sharp' | 'relay' | 'fake' | 'chief' | 'code' | 'bad' | 'chatter' | 'stop';
@@ -74,6 +76,7 @@ export interface ViewState {
   camera?: { x: number; floor: number; span: number } | null;
   span?: number;                       // follow camera zoom for normal play (default: fit the whole building width)
   letterbox?: number;                  // 0 to 1, cinema bars for the opening shot
+  torches?: boolean;                   // false: no torch beams at all (opening film). Default true.
 }
 
 export type SceneHit = { kind: 'actor'; id: string } | { kind: 'room'; id: string; x: number; floor: Floor } | null;

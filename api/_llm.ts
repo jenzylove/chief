@@ -76,3 +76,23 @@ export function json(data: unknown, status = 200): Response {
 export function clip(s: unknown, n: number): string {
   return String(s ?? '').slice(0, n);
 }
+
+/**
+ * Players never see a dash. Em and en dashes, and a hyphen with a space on either side, become a comma
+ * (or a full stop when a capital letter follows). Hyphens inside words (e.g. "twenty-one") are kept as spaces.
+ */
+export function noDashes(text: string): string {
+  return String(text ?? '')
+    .replace(/\s*[\u2014\u2013\u2012\u2015]\s*(?=[A-Z])/g, '. ')
+    .replace(/\s*[\u2014\u2013\u2012\u2015]+\s*/g, ', ')
+    .replace(/\s+-{1,3}\s*(?=[A-Z])/g, '. ')
+    .replace(/\s*-{2,3}\s*/g, ', ')
+    .replace(/\s+-\s+/g, ', ')
+    .replace(/(\w)-(?=\w)/g, '$1 ')
+    .replace(/\s+-|-\s+/g, ', ')
+    .replace(/,\s*([.,!?])/g, '$1')
+    .replace(/\.\s*\./g, '.')
+    .replace(/^[,.\s]+/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}

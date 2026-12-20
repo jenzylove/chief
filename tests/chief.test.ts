@@ -7,12 +7,12 @@ const away = w.staff.find(p => p.onVacation)!;
 const g = w.guards[0];
 
 describe('shouldWake', () => {
-  it('wakes at building 70 or any guard 90', () => {
+  it('wakes at building 55 or any guard 90', () => {
     const s = newSuspicion(w);
     expect(shouldWake(s)).toBe(false);
-    expect(shouldWake({ ...s, building: 70 })).toBe(true);
+    expect(shouldWake({ ...s, building: 55 })).toBe(true);
     expect(shouldWake({ perGuard: { ...s.perGuard, [g.id]: 90 }, building: 18 })).toBe(true);
-    expect(shouldWake({ perGuard: { ...s.perGuard, [g.id]: 89 }, building: 69 })).toBe(false);
+    expect(shouldWake({ perGuard: { ...s.perGuard, [g.id]: 89 }, building: 54 })).toBe(false);
   });
 });
 

@@ -48,7 +48,7 @@ export interface World {
   rooms: Room[];
   guards: Guard[];
   staff: Person[];
-  cleanerTonight: { name: string; agency: string };
+  cleanerTonight: { name: string; agency: string; woman: boolean };
   maintenance: { elevator: string };
   badgeRules: Record<Floor, 'none' | 'blue' | 'red'>;
   vault: { roomId: string; code: string; holderGuard: string; airAtSecond: number };
@@ -81,18 +81,19 @@ export const VAULT_ROOM = 'f3-vault';
 
 // ---------- Content pools ----------
 
-// Guards go by first name on the radio. Most of the night shift are men; the women are drawn as women.
+// Guards go by their ordinary first name, no nicknames or ranks. Most of the night shift are men;
+// the women are drawn as women. None share a first name with the staff, the cleaners or the covers.
 const GUARD_NAMES: { name: string; woman: boolean }[] = [
-  { name: 'Ray', woman: false }, { name: 'Lou', woman: false }, { name: 'Pete', woman: false }, { name: 'Deacon', woman: false }, { name: 'Fitz', woman: false },
-  { name: 'Sully', woman: false }, { name: 'Gus', woman: false }, { name: 'Kwame', woman: false }, { name: 'Hector', woman: false }, { name: 'Benny', woman: false },
-  { name: 'Duke', woman: false }, { name: 'Ozzie', woman: false }, { name: 'Tank', woman: false }, { name: 'Lefty', woman: false }, { name: 'Chidi', woman: false },
-  { name: 'Ike', woman: false }, { name: 'Moose', woman: false }, { name: 'Vik', woman: false }, { name: 'Sarge', woman: false }, { name: 'Earl', woman: false },
-  { name: 'Ade', woman: false }, { name: 'Boyd', woman: false }, { name: 'Rocco', woman: false }, { name: 'Wen', woman: false }, { name: 'Stan', woman: false },
-  { name: 'Beto', woman: false }, { name: 'Ferris', woman: false }, { name: 'Hank', woman: false }, { name: 'Ivo', woman: false }, { name: 'Mo', woman: false },
-  { name: 'Bash', woman: false }, { name: 'Zeke', woman: false }, { name: 'Emeka', woman: false }, { name: 'Tomas', woman: false }, { name: 'Dmitri', woman: false },
-  { name: 'Femi', woman: false }, { name: 'Carlos', woman: false }, { name: 'Mick', woman: false }, { name: 'Otis', woman: false }, { name: 'Raul', woman: false },
-  { name: 'Marisol', woman: true }, { name: 'Nadia', woman: true }, { name: 'Yolanda', woman: true }, { name: 'Rosa', woman: true }, { name: 'Gloria', woman: true },
-  { name: 'Ngozi', woman: true }, { name: 'Tamsin', woman: true }, { name: 'Flo', woman: true }, { name: 'Cass', woman: true }, { name: 'Junie', woman: true },
+  { name: 'Raymond', woman: false }, { name: 'Louis', woman: false }, { name: 'Peter', woman: false }, { name: 'Daniel', woman: false }, { name: 'Frank', woman: false },
+  { name: 'George', woman: false }, { name: 'Kwame', woman: false }, { name: 'Hector', woman: false }, { name: 'Victor', woman: false }, { name: 'Oscar', woman: false },
+  { name: 'Thomas', woman: false }, { name: 'Chidi', woman: false }, { name: 'Isaac', woman: false }, { name: 'Martin', woman: false }, { name: 'Anton', woman: false },
+  { name: 'Edward', woman: false }, { name: 'Arthur', woman: false }, { name: 'Emeka', woman: false }, { name: 'Stefan', woman: false }, { name: 'Dmitri', woman: false },
+  { name: 'Femi', woman: false }, { name: 'Carlos', woman: false }, { name: 'Otis', woman: false }, { name: 'Raul', woman: false }, { name: 'Rocco', woman: false },
+  { name: 'Walter', woman: false }, { name: 'Henry', woman: false }, { name: 'Felix', woman: false }, { name: 'Gordon', woman: false }, { name: 'Simon', woman: false },
+  { name: 'Patrick', woman: false }, { name: 'Nathan', woman: false }, { name: 'Joseph', woman: false }, { name: 'Miguel', woman: false }, { name: 'Andrew', woman: false },
+  { name: 'Kevin', woman: false }, { name: 'Paul', woman: false }, { name: 'Dennis', woman: false }, { name: 'Omar', woman: false }, { name: 'Curtis', woman: false },
+  { name: 'Marisol', woman: true }, { name: 'Nadia', woman: true }, { name: 'Yolanda', woman: true }, { name: 'Gloria', woman: true }, { name: 'Ngozi', woman: true },
+  { name: 'Tamsin', woman: true }, { name: 'Florence', woman: true }, { name: 'Carmen', woman: true }, { name: 'June', woman: true }, { name: 'Denise', woman: true },
 ];
 
 interface Persona { trait: string; item: string; secret: string; temper: number }
@@ -138,21 +139,45 @@ export const CLEANING_AGENCIES = ['BrightClean', 'SparkWorks', 'Mop & Glory', 'S
 export const ELEVATOR_COMPANIES = ['LiftRight', 'Ascend Lifts', 'Vertigo Elevator Co'];
 /** Outside firms nobody in the building has heard of (uncheckable). */
 const INSPECTORS = ['CityWide Fire Safety', 'Northgate Insurance', 'Apex Pest Control', 'Harbor Water Board'];
-const CLEANER_NAMES = ['Maria Santos', 'Joy Adeyemi', 'Bogdan Petrov', 'Lucy Tran', 'Rosa Delgado', 'Ibrahim Sule', 'Agnes Moretti', 'Kofi Mensah'];
+/** Tonight's booked cleaner. The cleaner cover plays this person, so the card and the facts agree. */
+export const CLEANER_NAMES: { name: string; woman: boolean }[] = [
+  { name: 'Maria Santos', woman: true }, { name: 'Joy Adeyemi', woman: true }, { name: 'Bogdan Petrov', woman: false }, { name: 'Lucy Tran', woman: true },
+  { name: 'Rosa Delgado', woman: true }, { name: 'Ibrahim Sule', woman: false }, { name: 'Agnes Moretti', woman: true }, { name: 'Kofi Mensah', woman: false },
+];
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 // ---------- Small helpers the UI uses too ----------
 
-/** "Unit 7, Big Ray" */
+/** "Unit 7, Ray". Builder and debug text only: players always see the first name. */
 export function guardLabel(g: Pick<Guard, 'unit' | 'name'>): string {
   return `Unit ${g.unit}, ${g.name}`;
 }
 
-/** "Unit 7" for a guard id like "u7". */
+/** "Unit 7" for a guard id like "u7". Builder and debug text only. */
 export function unitLabel(id: string): string {
   const m = id.match(/^u(\d+)$/);
   return m ? `Unit ${m[1]}` : id;
+}
+
+/** What players call a guard: the first name. Falls back to the id for non guards. */
+export function guardName(world: Pick<World, 'guards'>, id: string): string {
+  return world.guards.find(g => g.id === id)?.name ?? (id === 'chief' ? 'Chief' : id);
+}
+
+/** "he" / "she" and friends for a guard. */
+export function pronouns(g: Pick<Guard, 'woman'>): { he: string; him: string; his: string } {
+  return g.woman ? { he: 'she', him: 'her', his: 'her' } : { he: 'he', him: 'him', his: 'his' };
+}
+
+/** "first floor", "second floor", "third floor". */
+export function floorName(f: Floor | number): string {
+  return ['ground floor', 'first floor', 'second floor', 'third floor'][f] ?? `floor ${f}`;
+}
+
+/** "Rocco", "Rocco and June", "Rocco, June and Oscar". */
+export function andList(xs: string[]): string {
+  return xs.length <= 1 ? (xs[0] ?? '') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`;
 }
 
 export function getGuard(world: World, id: string): Guard | undefined {
@@ -221,26 +246,32 @@ function addDays(dateKey: string, days: number): string {
   return `${MONTHS[dt.getUTCMonth()]} ${dt.getUTCDate()}`;
 }
 
+function badgeText(world: World, f: Floor): string {
+  const rule = world.badgeRules[f];
+  const where = floorName(f).replace(/^./, c => c.toUpperCase());
+  return rule === 'none' ? `${where} needs no badge.` : `${where} needs a ${rule} badge.`;
+}
+
 /** What each cover can truthfully say tonight. */
 export function coverSheet(world: World, cover: 'cleaner' | 'tech' | 'newhire'): string[] {
   const manager = world.staff.find(p => p.role === 'Building Manager')!;
   const tenant = manager.company;
   if (cover === 'cleaner')
     return [
-      `Tonight's cleaner is booked through ${world.cleanerTonight.agency}.`,
-      `The booked cleaner's name is ${world.cleanerTonight.name}.`,
-      `Floor 2 badge: ${world.badgeRules[2]}. Floor 3 badge: ${world.badgeRules[3]}.`,
+      `You are ${world.cleanerTonight.name}, tonight's booked cleaner.`,
+      `Your agency is ${world.cleanerTonight.agency}.`,
+      `${badgeText(world, 2)} ${badgeText(world, 3)}`,
     ];
   if (cover === 'tech')
     return [
       `Elevator service is ${world.facts['elevator:company']}, booked for ${world.maintenance.elevator}.`,
       `Tonight is ${tonight(world)}.`,
-      `Floor 3 badge: ${world.badgeRules[3]}.`,
+      badgeText(world, 3),
     ];
   return [
     `The tenant is ${tenant}. ${manager.name} is the Building Manager.`,
     `On leave: ${world.staff.filter(p => p.onVacation).map(p => p.name).join(', ')}.`,
-    `Night shift staff: ${world.staff.filter(p => p.shift === 'night' && !p.onVacation).map(p => p.name).join(', ') || 'none'}.`,
+    `Staff on nights: ${world.staff.filter(p => p.shift === 'night' && !p.onVacation).map(p => p.name).join(', ') || 'none'}.`,
   ];
 }
 
@@ -264,7 +295,8 @@ export function makeWorld(seed: string): World {
     p.vacationUntil = addDays(dateKey, int(r, 3, 12));
   }
 
-  const cleanerTonight = { name: pick(r, CLEANER_NAMES), agency: pick(r, CLEANING_AGENCIES) };
+  const booked = pick(r, CLEANER_NAMES);
+  const cleanerTonight = { name: booked.name, agency: pick(r, CLEANING_AGENCIES), woman: booked.woman };
   const elevatorCompany = pick(r, ELEVATOR_COMPANIES);
   const elevatorDay = chance(r, 0.35) ? tonightDay : pick(r, WEEKDAYS.filter(d => d !== tonightDay));
   const badgeRules: Record<Floor, 'none' | 'blue' | 'red'> = { 1: 'none', 2: chance(r, 0.7) ? 'blue' : 'none', 3: 'red' };
@@ -350,7 +382,7 @@ export function makeWorld(seed: string): World {
     roomId: VAULT_ROOM,
     code: String(int(r, 0, 9999)).padStart(4, '0'),
     holderGuard: holder.id,
-    airAtSecond: int(r, 90, 150),
+    airAtSecond: int(r, 70, 100),
   };
   facts['vault:holder'] = holder.id;
   facts['vault:door'] = vaultGuard.id;
@@ -443,3 +475,10 @@ export function makeWorld(seed: string): World {
   };
 }
 
+
+/** How guards talk about the player on the radio, by cover. The cleaner is tonight's booked cleaner. */
+export function playerWho(world: Pick<World, 'cleanerTonight'>, cover: 'cleaner' | 'tech' | 'newhire'): { noun: string; he: string; Hes: string } {
+  if (cover === 'cleaner') return world.cleanerTonight.woman ? { noun: 'the new cleaner', he: 'she', Hes: "She's" } : { noun: 'the new cleaner', he: 'he', Hes: "He's" };
+  if (cover === 'tech') return { noun: 'the elevator tech', he: 'he', Hes: "He's" };
+  return { noun: 'the new hire', he: 'they', Hes: "They're" };
+}

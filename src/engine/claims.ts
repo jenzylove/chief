@@ -2,7 +2,7 @@
 // this file decides, in plain code, whether each claim is true, false or uncheckable.
 import type { World, Person, Guard } from './world.ts';
 import type { RadioLine } from './radio.ts';
-import { findPerson, findGuard, tonight, CLEANING_AGENCIES, ELEVATOR_COMPANIES, WEEKDAYS, guardLabel } from './world.ts';
+import { findPerson, findGuard, tonight, CLEANING_AGENCIES, ELEVATOR_COMPANIES, WEEKDAYS, floorName } from './world.ts';
 import { norm, isVisitor } from './mutate.ts';
 
 export type ClaimType = 'identity' | 'sentBy' | 'company' | 'schedule' | 'clearedBy' | 'authorization' | 'presence' | 'other';
@@ -33,7 +33,7 @@ export function clock(t: number): string {
 
 const NEGATION_RE = /\b(not|don't|do not|never|negative|no way|stop)\b/i;
 const CLEAR_RE =
-  /\b(clear(ed|s)?|let (her|him|them|the \w+) (through|up|in|pass)|good to go|(she|he|they)('s| is| are) (fine|ok|okay|good|legit)|all good|vouch(ed|es)? for|wave[sd]? (her|him|them|the \w+) through|(she|he)'?s with me)\b/i;
+  /\b(clear(ed|s)?|let (her|him|them|the \w+) (through|up|in|pass)|good to go|(she|he|they)('s|'re| is| are) (fine|ok|okay|good|legit)|all good|vouch(ed|es)? for|wave[sd]? (her|him|them|the \w+) through|(she|he)'?s with me)\b/i;
 
 /** Does this radio line clear the player? */
 export function clearsPlayer(line: RadioLine): boolean {
@@ -64,10 +64,10 @@ function personAway(p: Person): CheckResult {
 function checkRadioClear(g: Guard, radio: RadioLine[]): CheckResult {
   const lines = radio.filter(l => l.from === g.id && clearsPlayer(l));
   const real = lines.find(l => l.kind !== 'fake');
-  if (real) return yes(`${guardLabel(g)} cleared you on the radio at ${clock(real.t)}.`, `radio:${g.id}`);
+  if (real) return yes(`${g.name} cleared you on the radio.`, `radio:${g.id}`);
   const fake = lines.find(l => l.kind === 'fake');
-  if (fake) return yes(`${guardLabel(g)} cleared you on the radio at ${clock(fake.t)}. Nobody has checked his log yet.`, `radio:${g.id}`);
-  return no(`${guardLabel(g)} never cleared you on the radio.`, `radio:${g.id}`);
+  if (fake) return yes(`${g.name} cleared you on the radio. Nobody has asked them about it yet.`, `radio:${g.id}`);
+  return no(`${g.name} never cleared you on the radio.`, `radio:${g.id}`);
 }
 
 function checkClearedBy(world: World, value: string, radio: RadioLine[]): CheckResult {
@@ -77,7 +77,7 @@ function checkClearedBy(world: World, value: string, radio: RadioLine[]): CheckR
   if (g) return checkRadioClear(g, radio);
   if (/^(unit\s*|u)?\d+$/.test(v)) return no(`There is no ${value.trim()} in this building.`, 'radio:none');
   const p = findPerson(world, value);
-  if (p) return p.onVacation ? personAway(p) : dunno(`${p.name} is not on the radio. Nobody can confirm that.`);
+  if (p) return p.onVacation ? personAway(p) : dunno(`${p.name} is not on the radio, so nobody can say.`);
   return dunno(`No one called "${value}" works here.`);
 }
 
@@ -114,13 +114,13 @@ function checkSchedule(world: World, subject: string, value: string): CheckResul
         ? yes(`Elevator service is booked for ${world.maintenance.elevator}.`, 'elevator:day')
         : no(`Elevator service is booked for ${world.maintenance.elevator}.`, 'elevator:day');
     }
-    if (!day) return dunno('No exact day to check against the elevator booking.');
+    if (!day) return dunno('No exact day given for the elevator.');
     return day === world.maintenance.elevator
       ? yes(`Elevator service is booked for ${world.maintenance.elevator}.`, 'elevator:day')
       : no(`Elevator service is booked for ${world.maintenance.elevator}, not ${day}.`, 'elevator:day');
   }
   if (/clean/.test(s)) {
-    if (!day) return dunno('No exact day to check against the cleaning booking.');
+    if (!day) return dunno('No exact day given for the cleaning.');
     return day === today ? yes('A cleaner is booked tonight.', 'cleaner:tonight') : no(`The cleaner is booked tonight, not ${day}.`, 'cleaner:tonight');
   }
   const p = findPerson(world, subject.replace(/'?s?\s+(shift|rota|hours)$/i, ''));
@@ -160,15 +160,16 @@ function checkAuthorization(world: World, subject: string, value: string, radio:
     const claimed = noBadge ? 'none' : color!;
     const ok = BADGE_RANK[claimed] >= BADGE_RANK[rule];
     const ruleText = rule === 'none' ? 'needs no badge' : `needs a ${rule} badge`;
-    return ok ? yes(`Floor ${floor} ${ruleText}.`, `badge:${floor}`) : no(`Floor ${floor} ${ruleText}.`, `badge:${floor}`);
+    const where = floorName(floor).replace(/^./, ch => ch.toUpperCase());
+    return ok ? yes(`${where} ${ruleText}.`, `badge:${floor}`) : no(`${where} ${ruleText}.`, `badge:${floor}`);
   }
   // "Unit 3 authorized it" works like clearedBy.
   const who = value.replace(/^by\s+/i, '');
   const g = findGuard(world, who);
   if (g) return checkRadioClear(g, radio);
   const p = findPerson(world, who) ?? findPerson(world, subject.replace(/^the\s+/i, ''));
-  if (p) return p.onVacation ? personAway(p) : dunno(`${p.name} cannot be reached to confirm that.`);
-  return dunno('Nothing on file to check that against.');
+  if (p) return p.onVacation ? personAway(p) : dunno(`${p.name} cannot be reached tonight.`);
+  return dunno('Nobody here would know.');
 }
 
 function checkPresence(world: World, subject: string, value: string): CheckResult {
@@ -176,8 +177,8 @@ function checkPresence(world: World, subject: string, value: string): CheckResul
   const g = findGuard(world, subject);
   if (g) {
     const f = floorOf(norm(value));
-    if (!f) return dunno(`No place to check for ${guardLabel(g)}.`);
-    return f === g.floor ? yes(`${guardLabel(g)} works floor ${g.floor}.`, `guard:${g.id}`) : no(`${guardLabel(g)} works floor ${g.floor}, not floor ${f}.`, `guard:${g.id}`);
+    if (!f) return dunno(`No place given for ${g.name}.`);
+    return f === g.floor ? yes(`${g.name} works the ${floorName(g.floor)}.`, `guard:${g.id}`) : no(`${g.name} works the ${floorName(g.floor)}, not the ${floorName(f)}.`, `guard:${g.id}`);
   }
   const group = /\b(crew|people|team|guys|lot)\b/i.test(subject);
   const bare = subject.replace(/^the\s+/i, '').replace(/\s+(crew|people|team|guys|lot)$/i, '');
@@ -194,7 +195,7 @@ function checkPresence(world: World, subject: string, value: string): CheckResul
     if (!sameCo(bare, world.facts['elevator:company'])) return no(`The elevator contract is with ${world.facts['elevator:company']}.`, 'elevator:company');
     if (world.maintenance.elevator !== tonight(world)) return no(`${bare} is booked for ${world.maintenance.elevator}, not tonight.`, 'elevator:day');
   }
-  return dunno(`Nobody can confirm where "${subject}" is.`);
+  return dunno(`Nobody knows where "${subject}" is.`);
 }
 
 function checkIdentity(world: World, value: string, raw: string): CheckResult {
@@ -208,7 +209,7 @@ function checkIdentity(world: World, value: string, raw: string): CheckResult {
     return no(`${p.name} is on the night shift and the desk knows that face. It is not yours.`, `shift:${p.name}`);
   }
   const g = findGuard(world, value);
-  if (g) return no(`That is ${guardLabel(g)}'s name, and he is on floor ${g.floor}.`, `guard:${g.id}`);
+  if (g) return no(`That is ${g.name}'s name, and ${g.name} works the ${floorName(g.floor)}.`, `guard:${g.id}`);
   const hint = norm(`${value} ${raw}`);
   if (/elevator|lift/.test(hint)) {
     return world.maintenance.elevator === tonight(world)
@@ -217,13 +218,13 @@ function checkIdentity(world: World, value: string, raw: string): CheckResult {
   }
   if (/clean/.test(hint) && /^[a-z]+ [a-z]+$/.test(v) && !/clean/.test(v))
     return no(`Tonight's booked cleaner is ${world.cleanerTonight.name}.`, 'cleaner:tonight');
-  if (/clean|new hire|new starter|temp|contractor|intern/.test(hint)) return dunno('Anyone can say that. Nothing to check it against.');
+  if (/clean|new hire|new starter|temp|contractor|intern/.test(hint)) return dunno('Anyone can say that.');
   return dunno(`No one called "${value}" is on the roster.`);
 }
 
 function checkSentBy(world: World, value: string, radio: RadioLine[]): CheckResult {
   const p = findPerson(world, value);
-  if (p) return p.onVacation ? personAway(p) : dunno(`Nobody can confirm ${p.name} sent you without calling ${p.name.split(' ')[0]}.`);
+  if (p) return p.onVacation ? personAway(p) : dunno(`Only ${p.name} could say, and ${p.name.split(' ')[0]} is not here.`);
   const g = findGuard(world, value);
   if (g) return checkRadioClear(g, radio);
   if ([...CLEANING_AGENCIES, ...ELEVATOR_COMPANIES].some(a => sameCo(a, value))) return checkCompany(world, 'speaker', value, '');
@@ -250,6 +251,6 @@ export function checkClaim(world: World, claim: Claim, radioLog: RadioLine[]): C
     case 'presence':
       return checkPresence(world, subject, value);
     default:
-      return dunno('Nothing on file to check that against.');
+      return dunno('Nobody here would know.');
   }
 }

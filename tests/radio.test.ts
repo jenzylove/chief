@@ -12,7 +12,7 @@ describe('reportOnAir', () => {
     expect(l.kind).toBe('relay');
     expect(l.version).toBe(0);
     expect(l.claimIds).toEqual([c.id]);
-    expect(l.text).toBe(`Unit ${g.unit}: new face on ${g.floor} says Dave Okafor sent them.`);
+    expect(l.text).toBe(`${g.name}: The new one on the ${['', 'first', 'second', 'third'][g.floor]} floor says Dave Okafor sent them.`);
     expect(l.heardBy).toEqual(directListeners(w, g.id));
     const sameFloor = w.guards.filter(x => x.floor === g.floor && x.id !== g.id).map(x => x.id);
     for (const id of sameFloor) expect(l.heardBy).toContain(id);
@@ -83,7 +83,7 @@ describe('lieChain', () => {
     const chainB = lieChain(lines, lines[3].claimIds[0]);
     expect(chainA.map(h => h.lineId)).toEqual(lines.map(l => l.id));
     expect(chainB).toEqual(chainA);
-    expect(chainA[0].unit).toBe(`Unit ${g0.unit}`);
+    expect(chainA[0].unit).toBe(g0.name);
     expect(chainA.slice(1).some(h => h.change)).toBe(true);
     expect(lieChain(lines, 'nope')).toEqual([]);
   });

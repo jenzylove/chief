@@ -1,5 +1,5 @@
 // Procedural WebAudio sound effects for the game. No audio files or dependencies.
-const SFX_VOLUME = 0.5;
+const SFX_VOLUME = 1.6;
 
 export class GameAudio {
   private ctx: AudioContext | null = null;

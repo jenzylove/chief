@@ -32,7 +32,7 @@ export function tone(c: string, f: number): string {
 }
 
 function seedOf(look: Look): number {
-  const s = look.skin + look.hair + look.body + look.trim + (look.item ?? '') + (look.outfit ?? '') + (look.hairdo ?? '') + (look.woman ? 'w' : '');
+  const s = look.skin + look.hair + look.body + look.trim + (look.item ?? '') + (look.outfit ?? '') + (look.hairdo ?? '') + (look.woman ? 'w' : '') + (look.tie ? 't' : '');
   let h = 7;
   for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
   return (h % 1000) / 1000 * TAU + look.build * 3.1 + look.height * 5.7;
@@ -153,6 +153,8 @@ interface Rig {
   headTilt: number; mouth: number; eyes: 'open' | 'closed' | 'wide';
   seated: boolean; palmN: boolean; palmF: boolean; jx: number;
   nearBusy: boolean; slump: boolean;
+  handN?: number;      // near hand angle override (stop: fingers up, palm to the listener)
+  cartBehind: boolean; // cleaner: the cart is parked behind her while she talks
 }
 
 const legExt = (l: Limb) => Math.cos(l.a1) * TH + Math.cos(l.a2) * SH;
@@ -166,7 +168,7 @@ function buildRig(look: Look, pose: Pose, t: number, seed: number): Rig {
     legN: { a1: 0.05, a2: 0.03 }, legF: { a1: -0.05, a2: -0.06 },
     armN: { a1: 0.06, a2: 0.16 }, armF: { a1: -0.05, a2: 0.05 },
     headTilt: 0, mouth: 0, eyes: 'open', seated: false, palmN: false, palmF: false, jx: 0,
-    nearBusy: false, slump: false,
+    nearBusy: false, slump: false, cartBehind: false,
   };
   const breathe = Math.sin(t * 1.9 + seed);
   const cover = look.kind === 'player' ? look.cover : undefined;
@@ -198,30 +200,36 @@ function buildRig(look: Look, pose: Pose, t: number, seed: number): Rig {
       // every motion here repeats every TALK_P seconds so it can be cached
       // One hand: elbow kept by the side, forearm out, open palm up at waist height,
       // lifting on the stressed words. The other arm hangs relaxed. Never reaches across to the listener.
+      // One open hand offered once per cycle, slow, at waist height. The other arm hangs still.
       const w0 = TAU / TALK_P;
-      const beat = Math.max(0, Math.sin(t * w0 * 2 + seed));
-      r.armN = { a1: -0.1 + 0.05 * Math.sin(t * w0 + seed), a2: 1.72 + 0.34 * beat * beat };
-      r.armF = { a1: -0.04, a2: 0.04 };
+      const sg = Math.max(0, Math.sin(t * w0 + seed));
+      const g = sg * sg * (3 - 2 * sg);
+      r.armN = { a1: -0.14 + 0.1 * g, a2: 1.2 + 0.26 * g };
+      r.armF = { a1: -0.04, a2: 0.03 };
       r.palmN = true; r.nearBusy = true;
       r.mouth = Math.max(0, Math.sin(t * w0 * 5 + seed)) * (Math.sin(t * w0 + 1 + seed) > -0.6 ? 1 : 0);
-      // head bob: a small nod with each beat over a slow tilt
-      r.headTilt = 0.03 * Math.sin(t * w0 + seed) + 0.05 * beat;
-      r.hip.y += 0.25 * beat;
+      r.headTilt = 0.03 * Math.sin(t * w0 + seed) + 0.03 * g;
+      r.hip.y += 0.2 * g;
       break;
     }
     case 'stop': {
-      r.armN = { a1: 1.3, a2: 2.75 };
+      // one forearm out at chest height, palm toward the player, fingers up; the other arm down.
+      // The hand stays below the shoulder and well clear of the face.
+      r.armN = { a1: 0.42, a2: 1.9 };
+      r.handN = Math.PI - 0.05;
+      r.armF = { a1: -0.03, a2: 0.03 };
       r.palmN = true; r.nearBusy = true;
-      r.lean = -0.06; r.headTilt = -0.06;
-      r.mouth = 0.7;
+      r.lean = -0.03; r.headTilt = -0.04;
+      r.mouth = 0.5;
       r.legN = { a1: 0.22, a2: 0.18 }; r.legF = { a1: -0.12, a2: -0.12 };
       r.hip.y = -(Math.max(legExt(r.legN), legExt(r.legF)) + 3);
       break;
     }
     case 'alarm': {
       r.jx = Math.sin(t * 38) * 0.35;
-      r.armN = { a1: 1.5, a2: 1.56 };
-      r.armF = { a1: 0.55, a2: 2.5 };
+      // pointing at the intruder; the other arm stays down
+      r.armN = { a1: 1.2, a2: 1.42 };
+      r.armF = { a1: 0.12, a2: 0.4 };
       r.nearBusy = true;
       r.eyes = 'wide'; r.mouth = 0.85;
       r.lean = 0.04;
@@ -262,9 +270,12 @@ function buildRig(look: Look, pose: Pose, t: number, seed: number): Rig {
   if (!r.seated) {
     const s = shoulderAt(r);
     if (cover === 'cleaner') {
-      // both hands on the cart handle, unless the near hand is busy
+      // both hands on the cart handle while she works; when she talks or is stopped
+      // the cart is parked behind her and her hands are free, so nothing pokes into the guard
       const handle = { x: 15.5, y: -51 };
-      if (pose !== 'alarm') {
+      if (pose === 'talk' || pose === 'stop' || pose === 'alarm') {
+        r.cartBehind = true;
+      } else {
         r.lean = Math.max(r.lean, 0.1);
         const s2 = shoulderAt(r);
         r.armF = ik(s2, { x: handle.x + 0.5, y: handle.y }, UA, FA, 1);
@@ -272,8 +283,8 @@ function buildRig(look: Look, pose: Pose, t: number, seed: number): Rig {
       }
       void s;
     } else if (cover === 'newhire') {
-      // folder pressed to the chest; while the near hand talks, the folder drops to the side
-      r.armF = r.nearBusy && pose !== 'alarm' ? { a1: -0.02, a2: 0.12 } : { a1: 0.28, a2: 1.85 };
+      // folder carried at the side in the near hand; while that hand talks, the far hand holds it
+      if (!r.nearBusy && pose !== 'walk' && pose !== 'climb') r.armN = { a1: 0.06, a2: 0.16 };
     } else if (cover === 'tech' && !r.nearBusy) {
       r.armN = { a1: r.armN.a1 * 0.35 + 0.03, a2: r.armN.a1 * 0.35 + 0.05 };
     }
@@ -653,13 +664,14 @@ interface Palette { top: string; legs: string; shoes: string; hands: string }
 function palette(look: Look): Palette {
   const cover = look.kind === 'player' ? look.cover : undefined;
   if (look.kind === 'guard') {
-    const legs = look.deep ? tone(look.body, -0.18) : look.outfit === 'blazer' ? tone(look.body, -0.22) : '#1f2126';
+    const legs = look.deep ? tone(look.body, -0.3) : look.outfit === 'blazer' ? '#2b2e36' : '#25282f';
     return { top: look.body, legs, shoes: '#111318', hands: look.skin };
   }
   if (look.kind === 'chief') return { top: look.body, legs: '#2a2a31', shoes: '#1a1410', hands: look.skin };
   if (cover === 'cleaner') return { top: look.body, legs: tone(look.body, -0.06), shoes: '#1d2024', hands: '#e2be35' };
   if (cover === 'tech') return { top: look.body, legs: '#2b3038', shoes: '#3a2a1c', hands: look.skin };
-  return { top: look.body, legs: '#24272f', shoes: '#14161b', hands: look.skin };
+  // new hire: chinos and brown shoes
+  return { top: look.body, legs: '#a8885a', shoes: '#4a2f1f', hands: look.skin };
 }
 
 function drawTorso(ctx: CanvasRenderingContext2D, look: Look, pal: Palette, tb: number, tf: number, belly: number, t: number) {
@@ -703,13 +715,18 @@ function drawTorso(ctx: CanvasRenderingContext2D, look: Look, pal: Palette, tb: 
     polyFill(ctx, band(poly, -5, (-5) + (3)), '#2b3038');
     ctx.fillStyle = '#6d4a2a'; ctx.fillRect(-tb + 1, -5.5, 3, 5);
   } else {
-    // new hire: open blazer over a white shirt, dark tie
-    ctx.fillStyle = '#e9e7e0';
-    ctx.beginPath(); ctx.moveTo(tf - 3.4, -33.5); ctx.lineTo(tf + 1, -32); ctx.quadraticCurveTo(tf + belly + 0.6, -14, tf + 0.6, -6); ctx.lineTo(tf - 2, -6); ctx.quadraticCurveTo(tf - 0.4, -20, tf - 3.4, -33.5); ctx.fill();
-    ctx.fillStyle = '#2a3346'; ctx.beginPath(); ctx.moveTo(tf - 0.6, -31); ctx.lineTo(tf + 0.6, -31); ctx.lineTo(tf + 0.9, -15); ctx.lineTo(tf - 0.2, -13.5); ctx.closePath(); ctx.fill();
-    ctx.strokeStyle = tone(top, -0.38); ctx.lineWidth = 0.7;
-    ctx.beginPath(); ctx.moveTo(tf - 3.6, -33.5); ctx.lineTo(tf - 1.6, -21); ctx.lineTo(tf - 2.4, -6); ctx.stroke();
-    polyFill(ctx, band(poly, -5, (-5) + (2.4)), '#1f222a');
+    // new hire: light blue shirt, no jacket, tucked into chinos with a brown belt
+    ctx.strokeStyle = tone(top, -0.3); ctx.lineWidth = 0.6;
+    ctx.beginPath(); ctx.moveTo(tf - 1.2, -32.5); ctx.lineTo(tf - 0.9 + belly * 0.5, -5.4); ctx.stroke();
+    ctx.fillStyle = '#f4f7fa';
+    for (const y of [-29, -23.5, -18, -12.5]) { ctx.beginPath(); ctx.arc(tf - 0.4, y, 0.45, 0, TAU); ctx.fill(); }
+    // chest pocket with a pen
+    ctx.strokeStyle = tone(top, -0.28); ctx.lineWidth = 0.5; ctx.strokeRect(tf - 6.2, -26.4, 3.6, 3.8);
+    ctx.fillStyle = '#2a3a6a'; ctx.fillRect(tf - 5.6, -28, 0.8, 2.4);
+    // soft shirt folds at the tuck
+    ctx.strokeStyle = tone(top, -0.18); ctx.beginPath(); ctx.moveTo(-1, -8); ctx.quadraticCurveTo(1, -6.6, 3, -7.6); ctx.stroke();
+    polyFill(ctx, band(poly, -5.4, -2.9), '#5a3a22');
+    ctx.fillStyle = '#c9a24a'; ctx.fillRect(tf - 2.6, -5.1, 1.8, 1.9);
   }
   // cool moonlight rim on the back, warm lamp light across the shoulders
   ctx.globalAlpha = 0.55; polyFill(ctx, clipHalf(poly, p => -tb + 1.4 - p.x - (p.y + 16) * 0.02), RIM); ctx.globalAlpha = 1;
@@ -719,94 +736,87 @@ function drawTorso(ctx: CanvasRenderingContext2D, look: Look, pal: Palette, tb: 
   if (look.kind === 'guard') {
     guardOver(ctx, look, pal, tf, belly);
   } else if (cover === 'newhire') {
-    // lanyard and badge
-    ctx.strokeStyle = look.trim; ctx.lineWidth = 1.1;
-    ctx.beginPath(); ctx.moveTo(-1.5, -33.5); ctx.quadraticCurveTo(tf - 4, -24, tf - 1.5, -19); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(tf - 3.6, -19.4, 4.6, 6, 0.6); fillOL(ctx, '#f4f3ee', 0.8);
-    ctx.fillStyle = look.trim; ctx.fillRect(tf - 3.2, -19, 3.8, 1.6);
-    ctx.fillStyle = '#8a93a0'; ctx.fillRect(tf - 3, -16.6, 1.6, 2); ctx.fillRect(tf - 1, -16.4, 1.6, 0.6); ctx.fillRect(tf - 1, -15.2, 1.6, 0.6);
+    // open shirt collar
+    ctx.beginPath(); ctx.moveTo(-2.4, -35.2); ctx.lineTo(1.6, -34.4); ctx.lineTo(0.6, -31.8); ctx.closePath(); fillOL(ctx, tone(top, 0.12), 0.6);
+    ctx.beginPath(); ctx.moveTo(1.4, -34.8); ctx.lineTo(4.8, -34.4); ctx.lineTo(4.2, -31.2); ctx.closePath(); fillOL(ctx, tone(top, 0.16), 0.6);
   } else if (cover === 'tech') {
     ctx.beginPath(); ctx.moveTo(-2, -34.6); ctx.lineTo(4, -34.4); ctx.lineTo(4.4, -31.4); ctx.lineTo(0, -32.6); ctx.closePath();
     fillOL(ctx, tone(top, -0.12), 0.8);
   }
 }
 
-// ---------- guard uniforms: private night security, not police ----------
-// blazer: dark suit jacket, white shirt, tie (men) or open collar (women), ID card on a clip, curly earpiece.
-// polo:   short sleeve security polo with SECURITY printed on the chest, belt with a radio on the hip.
-// fleece: zip softshell with a two tone shoulder yoke, a SECURITY chest patch and an ID on a lanyard.
-// deep guards are the shift supervisors: light grey suit and an amber supervisor lanyard.
+// ---------- guard uniforms: building security staff, not police ----------
+// blazer: navy or maroon blazer over a white shirt, a plain tie or an open collar, ID on a small lanyard.
+// fleece: zip fleece (navy, maroon or slate) with a small round company logo on the chest, ID on a lanyard.
+// deep guards are the shift supervisors: light grey blazer, white shirt and tie, an amber supervisor lanyard.
+// No patches, no duty belts, no earpieces, no printed SECURITY.
 
 const SHIRT = '#ebe9e3';
 /** 1 or -1: the current character's facing, so printed text is never mirrored. */
 let textFlip: 1 | -1 = 1;
 
 function guardBody(ctx: CanvasRenderingContext2D, look: Look, pal: Palette, poly: Poly, tb: number, tf: number, belly: number, t: number) {
-  const top = pal.top, o = look.outfit ?? 'blazer', fem = !!look.woman;
+  const top = pal.top, o = look.outfit === 'blazer' || look.deep ? 'blazer' : 'fleece', fem = !!look.woman;
+  const tie = !fem && (look.deep || !!look.tie);
   const fe = tf + belly * 0.6; // front edge near the waist
+  void t; void tb;
   ctx.save();
   polyPath(ctx, poly); ctx.clip();
   if (o === 'blazer') {
     // trousers below a longer jacket hem
     polyFill(ctx, band(poly, -1.4, 6), pal.legs);
     // shirt showing in the jacket's V
-    ctx.fillStyle = fem ? '#efe9ec' : SHIRT;
-    ctx.beginPath(); ctx.moveTo(tf - 3.4, -34.6); ctx.lineTo(tf + 6, -34.6); ctx.lineTo(tf + 6, fem ? -21 : -18.4); ctx.lineTo(tf + 0.2, fem ? -21 : -18.4); ctx.closePath(); ctx.fill();
-    if (!fem) {
+    const vy = fem ? -21 : tie ? -18.4 : -20;
+    ctx.fillStyle = SHIRT;
+    ctx.beginPath(); ctx.moveTo(tf - 3.4, -34.6); ctx.lineTo(tf + 6, -34.6); ctx.lineTo(tf + 6, vy); ctx.lineTo(tf + 0.2, vy); ctx.closePath(); ctx.fill();
+    if (tie) {
       ctx.fillStyle = look.trim;
       ctx.beginPath(); ctx.moveTo(tf - 0.7, -32.6); ctx.lineTo(tf + 0.6, -32.6); ctx.lineTo(tf + 1.0, -20.4); ctx.lineTo(tf + 0.1, -18.8); ctx.lineTo(tf - 0.6, -20.4); ctx.closePath(); ctx.fill();
+    } else {
+      // open collar: a little skin at the throat
+      ctx.fillStyle = tone(look.skin, -0.08);
+      ctx.beginPath(); ctx.moveTo(tf - 2.4, -34.4); ctx.lineTo(tf + 1.4, -34.4); ctx.lineTo(tf - 0.2, -30.2); ctx.closePath(); ctx.fill();
     }
-    // lapel and the closed front, one button
+    // lapel and the closed front, one button, a pocket flap
     ctx.strokeStyle = tone(top, -0.45); ctx.lineWidth = 0.7; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(tf - 3.6, -34.4); ctx.lineTo(tf - 0.2, fem ? -21 : -18.4); ctx.lineTo(fe - 0.8, -1.6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(tf - 3.6, -34.4); ctx.lineTo(tf - 0.2, vy); ctx.lineTo(fe - 0.8, -1.6); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(tf - 7.5, -9); ctx.lineTo(tf - 2.8, -9); ctx.stroke();
     ctx.fillStyle = tone(top, -0.5); ctx.beginPath(); ctx.arc(tf - 0.9, -14.6, 0.6, 0, TAU); ctx.fill();
-  } else if (o === 'polo') {
-    polyFill(ctx, band(poly, -3, 6), pal.legs);
-    polyFill(ctx, band(poly, -5.2, -2.6), '#111216');
-    ctx.fillStyle = '#7f868e'; ctx.fillRect(fe - 2.8, -5, 1.8, 2.2);
-    // placket
-    ctx.strokeStyle = tone(top, -0.4); ctx.lineWidth = 0.6;
-    ctx.beginPath(); ctx.moveTo(tf - 1.6, -33.8); ctx.lineTo(tf - 1.3, -27.6); ctx.stroke();
-    ctx.fillStyle = tone(top, 0.35); for (const y of [-31.6, -29.4]) { ctx.beginPath(); ctx.arc(tf - 1.0, y, 0.4, 0, TAU); ctx.fill(); }
-    // radio on the belt at the hip, short antenna, standby light
-    ctx.restore(); ctx.save();
-    ctx.beginPath(); ctx.roundRect(-tb - 0.6, -10.4, 3.8, 6.6, 0.8); fillOL(ctx, '#17191d', 0.9);
-    ctx.strokeStyle = OL; ctx.lineWidth = 1.1; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(-tb + 0.4, -10.4); ctx.lineTo(-tb + 0.2, -14); ctx.stroke();
-    ctx.fillStyle = '#5d6670'; ctx.fillRect(-tb - 0.1, -9.4, 2.6, 1.8);
-    ctx.fillStyle = (t * 1.3) % 1 < 0.12 ? '#9dffc4' : '#39d07a'; ctx.fillRect(-tb + 1.8, -6.4, 0.8, 0.8);
+    // lapel sheen
+    ctx.strokeStyle = tone(top, 0.22); ctx.lineWidth = 0.5;
+    ctx.beginPath(); ctx.moveTo(tf - 4.4, -33.6); ctx.lineTo(tf - 1.4, vy + 1); ctx.stroke();
   } else {
-    // fleece / softshell: two tone yoke, ribbed hem, zip
+    // zip fleece: ribbed hem, zip, a small round logo on the chest
     polyFill(ctx, band(poly, -3, 6), pal.legs);
-    polyFill(ctx, band(poly, -36, -27), tone(top, 0.12));
-    ctx.strokeStyle = tone(top, -0.35); ctx.lineWidth = 0.5;
-    ctx.beginPath(); ctx.moveTo(-tb - 2, -27); ctx.lineTo(tf + 3, -27); ctx.stroke();
-    polyFill(ctx, band(poly, -5.2, -3), tone(top, -0.2));
-    ctx.strokeStyle = '#8f979f'; ctx.lineWidth = 0.5;
-    ctx.beginPath(); ctx.moveTo(tf - 0.7, -34); ctx.lineTo(fe - 0.6, -3.2); ctx.stroke();
-    // chest patch
-    ctx.fillStyle = '#c9cfd6'; ctx.fillRect(tf - 6.6, -25.4, 4.6, 1.9);
-    ctx.fillStyle = '#1d2026'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `700 1.5px 'Barlow Semi Condensed', sans-serif`;
-    ctx.translate(tf - 4.3, -24.4); ctx.scale(textFlip, 1); ctx.fillText('SECURITY', 0, 0, 4.4);
+    polyFill(ctx, band(poly, -5.2, -3), tone(top, -0.22));
+    ctx.strokeStyle = tone(top, -0.38); ctx.lineWidth = 0.35;
+    ctx.beginPath(); for (let x = -tb - 2; x < fe + 2; x += 1.3) { ctx.moveTo(x, -5.1); ctx.lineTo(x, -3.1); } ctx.stroke();
+    ctx.strokeStyle = '#9aa2ac'; ctx.lineWidth = 0.55;
+    ctx.beginPath(); ctx.moveTo(tf - 0.7, -34); ctx.lineTo(fe - 0.6, -5.2); ctx.stroke();
+    // soft fleece texture: a couple of fold lines
+    ctx.strokeStyle = tone(top, -0.18); ctx.lineWidth = 0.6;
+    ctx.beginPath(); ctx.moveTo(-2, -14); ctx.quadraticCurveTo(1, -12.4, 3.6, -13.6); ctx.moveTo(-3, -22); ctx.quadraticCurveTo(-0.5, -20.6, 2, -21.4); ctx.stroke();
+    // logo: a small gold ring with a dot (the building's mark), embroidered
+    const lx = tf - 4.6, ly = -26;
+    ctx.strokeStyle = '#d8b25a'; ctx.lineWidth = 0.55;
+    ctx.beginPath(); ctx.arc(lx, ly, 1.25, 0, TAU); ctx.stroke();
+    ctx.fillStyle = '#d8b25a'; ctx.beginPath(); ctx.arc(lx, ly, 0.45, 0, TAU); ctx.fill();
   }
   ctx.restore();
 }
 
 /** Collar, ID and lanyard, over the torso outline. */
 function guardOver(ctx: CanvasRenderingContext2D, look: Look, pal: Palette, tf: number, belly: number) {
-  const top = pal.top, o = look.outfit ?? 'blazer', fem = !!look.woman;
+  const top = pal.top, o = look.outfit === 'blazer' || look.deep ? 'blazer' : 'fleece';
   void belly;
   if (o === 'blazer') {
     // shirt collar points
-    ctx.beginPath(); ctx.moveTo(1.4, -35); ctx.lineTo(4.6, -34.6); ctx.lineTo(4.8, -32.4); ctx.closePath(); fillOL(ctx, fem ? '#efe9ec' : SHIRT, 0.6);
+    ctx.beginPath(); ctx.moveTo(1.4, -35); ctx.lineTo(4.6, -34.6); ctx.lineTo(4.8, -32.4); ctx.closePath(); fillOL(ctx, SHIRT, 0.6);
     // jacket collar behind the neck
     ctx.beginPath(); ctx.moveTo(-2.6, -35); ctx.lineTo(1.2, -34.8); ctx.lineTo(0.2, -32.6); ctx.lineTo(-2.4, -33); ctx.closePath(); fillOL(ctx, tone(top, 0.08), 0.7);
-  } else if (o === 'polo') {
-    ctx.beginPath(); ctx.moveTo(-2, -35.2); ctx.lineTo(3.4, -35); ctx.lineTo(4.4, -32.2); ctx.lineTo(1.4, -33); ctx.closePath();
-    fillOL(ctx, tone(top, 0.1), 0.7);
   } else {
-    ctx.beginPath(); ctx.roundRect(-2.2, -37, 6.8, 3.8, 1); fillOL(ctx, tone(top, 0.12), 0.8);
+    // stand up collar with the zip pull
+    ctx.beginPath(); ctx.roundRect(-2.2, -37, 6.8, 3.8, 1); fillOL(ctx, tone(top, 0.1), 0.8);
     ctx.fillStyle = '#c4c9cf'; ctx.fillRect(tf - 2.4, -34.2, 0.8, 2.2);
   }
   if (look.deep) {
@@ -816,36 +826,14 @@ function guardOver(ctx: CanvasRenderingContext2D, look: Look, pal: Palette, tf: 
     ctx.beginPath(); ctx.roundRect(tf - 4.8, -19.8, 5.2, 6.6, 0.6); fillOL(ctx, '#f4f2ea', 0.8);
     ctx.fillStyle = '#e6a832'; ctx.fillRect(tf - 4.4, -19.4, 4.4, 1.8);
     ctx.fillStyle = '#8a93a0'; ctx.fillRect(tf - 4.2, -16.8, 1.7, 2.1); ctx.fillRect(tf - 2.1, -16.6, 1.8, 0.6); ctx.fillRect(tf - 2.1, -15.4, 1.8, 0.6);
-  } else if (o === 'blazer') {
-    // ID card on a clip at the breast pocket
-    ctx.strokeStyle = '#aeb5bd'; ctx.lineWidth = 0.6;
-    ctx.beginPath(); ctx.moveTo(tf - 4.6, -28.4); ctx.lineTo(tf - 4.6, -26.8); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(tf - 6.4, -26.8, 3.6, 4.6, 0.4); fillOL(ctx, '#f1f0ea', 0.6);
-    ctx.fillStyle = '#3f78b8'; ctx.fillRect(tf - 6.1, -26.5, 3.0, 1.1);
-    ctx.fillStyle = '#8a93a0'; ctx.fillRect(tf - 6.0, -25, 1.3, 1.5);
-  } else if (o === 'fleece') {
-    ctx.strokeStyle = '#6f7782'; ctx.lineWidth = 0.9; ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(-1.6, -34.4); ctx.quadraticCurveTo(tf - 4.4, -24, tf - 2.2, -19.4); ctx.stroke();
-    ctx.beginPath(); ctx.roundRect(tf - 4.4, -19.6, 4.4, 5.6, 0.5); fillOL(ctx, '#f1f0ea', 0.7);
-    ctx.fillStyle = '#3f78b8'; ctx.fillRect(tf - 4.0, -19.2, 3.6, 1.3);
-    ctx.fillStyle = '#8a93a0'; ctx.fillRect(tf - 3.8, -17.2, 1.4, 1.8);
+  } else {
+    // a small staff ID on a thin grey lanyard
+    ctx.strokeStyle = '#8f98a6'; ctx.lineWidth = 0.6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-1.4, -34.2); ctx.quadraticCurveTo(tf - 4.6, -26, tf - 3, -21.4); ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(tf - 4.8, -21.6, 3.6, 4.6, 0.4); fillOL(ctx, '#f1f0ea', 0.6);
+    ctx.fillStyle = '#5b7fa8'; ctx.fillRect(tf - 4.5, -21.3, 3.0, 1.0);
+    ctx.fillStyle = '#8a93a0'; ctx.fillRect(tf - 4.4, -19.8, 1.3, 1.5);
   }
-}
-
-/** Curly earpiece wire from the ear down into the collar (blazer and supervisors). */
-function earpiece(ctx: CanvasRenderingContext2D, look: Look, tilt: number) {
-  if (look.kind !== 'guard' || !(look.deep || look.outfit === 'blazer')) return;
-  const ear = { x: 2.3 + 1.08 * (-1.3 * Math.cos(tilt) - 0.9 * Math.sin(tilt)), y: -41.6 + 1.08 * (-1.3 * Math.sin(tilt) + 0.9 * Math.cos(tilt)) };
-  const end = { x: -1.8, y: -34.2 };
-  ctx.strokeStyle = 'rgba(200,210,220,0.55)'; ctx.lineWidth = 0.4; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(ear.x, ear.y);
-  const n = 9, dx = end.x - ear.x, dy = end.y - ear.y, len = Math.hypot(dx, dy), nx = -dy / len, ny = dx / len;
-  for (let i = 1; i <= n; i++) {
-    const u = i / n, s = i === n ? 0 : (i % 2 ? 0.3 : -0.3);
-    ctx.lineTo(ear.x + dx * u + nx * s, ear.y + dy * u + ny * s);
-  }
-  ctx.stroke();
-  ctx.fillStyle = '#e4e8ec'; ctx.beginPath(); ctx.arc(ear.x, ear.y, 0.6, 0, TAU); ctx.fill();
 }
 
 // ---------- props held by the player covers ----------
@@ -888,11 +876,26 @@ function drawToolbox(ctx: CanvasRenderingContext2D, p: V) {
   ctx.restore();
 }
 
+/** The new hire's bright VISITOR lanyard and card, drawn over the folder arm so it always reads. */
+function visitorBadge(ctx: CanvasRenderingContext2D, look: Look, tf: number) {
+    ctx.strokeStyle = OL; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-1.6, -34); ctx.quadraticCurveTo(tf - 5, -25, tf - 2.4, -19.4); ctx.stroke();
+    ctx.strokeStyle = look.trim; ctx.lineWidth = 1.3; ctx.stroke();
+    ctx.beginPath(); ctx.roundRect(tf - 5.2, -19.8, 5.8, 7.2, 0.7); fillOL(ctx, '#fbfaf5', 0.8);
+    ctx.fillStyle = look.trim; ctx.fillRect(tf - 4.8, -19.4, 5, 2.4);
+    ctx.fillStyle = '#20242c'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.save(); ctx.translate(tf - 2.3, -18.2); ctx.scale(textFlip, 1);
+    ctx.font = `700 1.55px 'Barlow Semi Condensed', sans-serif`; ctx.fillText('VISITOR', 0, 0.05, 4.6);
+    ctx.restore();
+    ctx.fillStyle = '#8a93a0'; ctx.fillRect(tf - 4.4, -16, 1.7, 2.1); ctx.fillRect(tf - 2.2, -15.8, 2.2, 0.6); ctx.fillRect(tf - 2.2, -14.6, 1.6, 0.6);
+}
+
 function drawFolder(ctx: CanvasRenderingContext2D, p: V) {
   ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(-0.12);
-  ctx.beginPath(); ctx.roundRect(-3.2, -6, 8.4, 12, 0.7); fillOL(ctx, '#2d5d8a', 1.1);
+  ctx.beginPath(); ctx.roundRect(-3.2, -6, 8.4, 12, 0.7); fillOL(ctx, '#d8b468', 1.1);
   ctx.fillStyle = '#f1efe8'; ctx.fillRect(4.4, -5.3, 0.8, 10.4);
-  ctx.fillStyle = '#4a7aa8'; ctx.fillRect(-2.4, -4, 3.6, 1);
+  ctx.fillStyle = '#b8924a'; ctx.fillRect(-3.2, -6, 3.4, 1.4);
+  ctx.fillStyle = '#ff8a1f'; ctx.fillRect(-2.2, -2.6, 4.4, 1.6);
   ctx.restore();
 }
 
@@ -918,7 +921,7 @@ function drawChair(ctx: CanvasRenderingContext2D, big: boolean) {
  */
 export function drawCharacter(
   ctx: CanvasRenderingContext2D, x: number, footY: number, heightPx: number,
-  look: Look, pose: Pose, t: number, facing: 1 | -1,
+  look: Look, pose: Pose, t: number, facing: 1 | -1, opts?: { bag?: boolean },
 ): void {
   const k = (heightPx * (look.height || 1)) / 100;
   textFlip = facing;
@@ -933,14 +936,17 @@ export function drawCharacter(
   const tb = fem ? 6.1 + 1.4 * b : 7.0 + 3.0 * b + (chief ? 1.2 : 0), tf = fem ? 5.6 + 1.2 * b : 6.4 + 2.6 * b;
   const belly = chief ? 7.5 : fem ? 0 : 3.6 * b * b;
   const legW = fem ? 7.0 + 1.6 * b : 7.8 + 3.0 * b + (chief ? 1 : 0), armW = fem ? 5.3 + 1.2 * b : 6.3 + 2.3 * b + (chief ? 0.8 : 0);
-  const shortSleeve = look.kind === 'guard' && look.outfit === 'polo';
   const cuffs = look.kind === 'guard' && (look.outfit === 'blazer' || !!look.deep);
+  const knit = look.kind === 'guard' && !cuffs;   // fleece: ribbed cuff in the jacket colour
+  const rolled = cover === 'newhire';             // shirt sleeves rolled to the elbow
+  const bag = !!opts?.bag;
 
   ctx.save();
   ctx.translate(x, footY);
   // ground shadow (not mirrored, no lean)
   ctx.fillStyle = 'rgba(0,0,0,0.38)';
-  ctx.beginPath(); ctx.ellipse(facing * (cover === 'cleaner' ? 16 : r.seated ? 4 : 1) * k, 0, (cover === 'cleaner' ? 38 : 15 + 4 * b) * k, 3.2 * k, 0, 0, TAU); ctx.fill();
+  const shX = cover === 'cleaner' ? (r.cartBehind ? -14 : 16) : r.seated ? 4 : 1;
+  ctx.beginPath(); ctx.ellipse(facing * shX * k, 0, (cover === 'cleaner' ? 38 : 15 + 4 * b) * k, 3.2 * k, 0, 0, TAU); ctx.fill();
   ctx.scale(facing * k, k);
   ctx.translate(r.jx, 0);
 
@@ -954,18 +960,21 @@ export function drawCharacter(
   const sN = add(S, { x: 0.6, y: 0.8 }), sF = add(S, { x: -1.8, y: 0.4 });
 
   if (r.seated) drawChair(ctx, look.kind === 'chief');
-  if (cover === 'cleaner') drawCart(ctx, t, pose === 'walk');
+  if (cover === 'cleaner') {
+    if (r.cartBehind) { ctx.save(); ctx.scale(-1, 1); ctx.translate(-5, 0); drawCart(ctx, t, false); ctx.restore(); }
+    else drawCart(ctx, t, pose === 'walk');
+  }
 
   // far arm (behind the body)
   const farTop = tone(pal.top, -0.25);
   const wF = wristOf(r.armF, sF);
-  if (!(cover === 'newhire')) {
+  {
     const eF = elbowOf(r.armF, sF);
-    if (shortSleeve) {
-      limb(ctx, [sF, eF, wF], armW - 0.6, tone(look.skin, -0.18));
-      limb(ctx, [sF, add(sF, dirv(r.armF.a1, UA * 0.55))], armW + 0.6, farTop);
-    } else limb(ctx, [sF, eF, wF], armW, farTop);
+    if (rolled) rolledArm(ctx, sF, eF, wF, r.armF.a2, armW, farTop, tone(look.skin, -0.18));
+    else limb(ctx, [sF, eF, wF], armW, farTop);
+    if (rolled && r.nearBusy) drawFolder(ctx, add(wF, { x: 0.6, y: 5.5 }));
     if (cuffs) sleeveBand(ctx, add(eF, dirv(r.armF.a2, FA - 1.4)), r.armF.a2, armW, tone(SHIRT, -0.18));
+    else if (knit) sleeveBand(ctx, add(eF, dirv(r.armF.a2, FA - 1.6)), r.armF.a2, armW + 0.4, tone(pal.top, -0.3));
     hand(ctx, wF, r.armF.a2, tone(pal.hands, -0.18), r.palmF);
   }
   // legs
@@ -981,6 +990,8 @@ export function drawCharacter(
   ctx.save();
   ctx.translate(hip.x, hip.y); ctx.rotate(r.lean);
   drawTorso(ctx, look, pal, tb, tf, belly, t);
+  if (cover === 'newhire') visitorBadge(ctx, look, tf);
+  if (bag) duffel(ctx, tb, tf);
   if (look.kind === 'guard' && look.deep) {
     const kind = itemKind(look.item);
     if (kind === 'whistle') {
@@ -997,37 +1008,22 @@ export function drawCharacter(
     drawHead(ctx, look, r, t);
     ctx.restore();
   };
-  if (!r.slump) { drawHeadNow(); earpiece(ctx, look, r.headTilt); }
+  if (!r.slump) drawHeadNow();
   ctx.restore();
 
   // near arm, items in hand
   const wN = wristOf(r.armN, sN);
   const sleeve = pal.top, sleeveHi = tone(pal.top, 0.14);
-  if (cover === 'newhire') {
-    // folder held to the chest by the far arm, drawn in front of the body
-    const sFolder = add(S, { x: 0.2, y: 0.5 });
-    const wFf = wristOf(r.armF, sFolder);
-    drawFolder(ctx, add(wFf, { x: -1, y: 3 }));
-    limb(ctx, [sFolder, elbowOf(r.armF, sFolder), wFf], armW, tone(pal.top, -0.12));
-    hand(ctx, wFf, r.armF.a2, look.skin, false);
-  }
   if (cover === 'tech') drawToolbox(ctx, r.nearBusy ? add(wF, { x: 0, y: 2.5 }) : add(wN, { x: 0, y: 2.5 }));
   // sleeve details
   const eN = elbowOf(r.armN, sN);
-  if (shortSleeve) {
-    limb(ctx, [sN, eN, wN], armW - 0.6, look.skin, tone(look.skin, 0.14));
-    limb(ctx, [sN, add(sN, dirv(r.armN.a1, UA * 0.55))], armW + 0.6, sleeve, sleeveHi);
-    // SECURITY band printed round the sleeve
-    const pc = add(sN, dirv(r.armN.a1, UA * 0.3));
-    ctx.save(); ctx.translate(pc.x, pc.y); ctx.rotate(-r.armN.a1);
-    ctx.fillStyle = '#d5dae0'; ctx.fillRect(-armW / 2 - 0.3, -1.3, armW + 0.6, 2.6);
-    ctx.fillStyle = '#1c1f25'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `700 1.9px 'Barlow Semi Condensed', sans-serif`;
-    ctx.scale(facing, 1); ctx.fillText('SECURITY', 0, 0.1, armW + 0.2);
-    ctx.restore();
-  } else limb(ctx, [sN, eN, wN], armW, sleeve, sleeveHi);
+  if (rolled) rolledArm(ctx, sN, eN, wN, r.armN.a2, armW, sleeve, look.skin);
+  else limb(ctx, [sN, eN, wN], armW, sleeve, sleeveHi);
+  if (rolled && !r.nearBusy) drawFolder(ctx, add(wN, { x: 0.8, y: 5.5 }));
   if (cuffs) {
     sleeveBand(ctx, add(eN, dirv(r.armN.a2, FA - 1.4)), r.armN.a2, armW, SHIRT);
+  } else if (knit) {
+    sleeveBand(ctx, add(eN, dirv(r.armN.a2, FA - 1.6)), r.armN.a2, armW + 0.4, tone(pal.top, -0.25));
   } else if (cover === 'tech') {
     const p1 = add(eN, dirv(r.armN.a2, 7.5));
     ctx.save(); ctx.translate(p1.x, p1.y); ctx.rotate(-r.armN.a2);
@@ -1038,7 +1034,7 @@ export function drawCharacter(
     ctx.save(); ctx.translate(p1.x, p1.y); ctx.rotate(-r.armN.a2);
     ctx.beginPath(); ctx.roundRect(-armW / 2 - 0.3, -1, armW + 0.6, 3, 0.8); fillOL(ctx, '#d6ae2a', 0.7); ctx.restore();
   }
-  hand(ctx, wN, r.armN.a2, pal.hands, r.palmN);
+  hand(ctx, wN, r.handN ?? r.armN.a2, pal.hands, r.palmN);
 
   if (look.kind === 'guard' && look.deep) {
     const kind = itemKind(look.item);
@@ -1056,6 +1052,38 @@ export function drawCharacter(
     const w2 = wristOf(r.armF, sF);
     hand(ctx, w2, r.armF.a2, pal.hands, false);
   }
+  ctx.restore();
+}
+
+/** Shirt sleeve rolled to just past the elbow: bare forearm, a folded cuff. */
+function rolledArm(ctx: CanvasRenderingContext2D, s: V, e: V, w: V, a2: number, armW: number, shirt: string, skin: string) {
+  limb(ctx, [s, e, w], armW - 0.9, skin, tone(skin, 0.12));
+  const e2 = add(e, dirv(a2, 1.6));
+  limb(ctx, [s, e, e2], armW + 0.3, shirt, tone(shirt, 0.18));
+  ctx.save(); ctx.translate(e2.x, e2.y); ctx.rotate(-a2);
+  ctx.beginPath(); ctx.roundRect(-(armW + 1.2) / 2, -1.6, armW + 1.2, 2.6, 0.9); fillOL(ctx, tone(shirt, 0.12), 0.7);
+  ctx.restore();
+}
+
+/** Loot duffel slung across the body: strap over the chest, the bag at the back hip, a gold bar peeking out. */
+function duffel(ctx: CanvasRenderingContext2D, tb: number, tf: number) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = OL; ctx.lineWidth = 2.6;
+  ctx.beginPath(); ctx.moveTo(tf - 2, -33.5); ctx.quadraticCurveTo(tf - 4, -18, -tb + 1, -6); ctx.stroke();
+  ctx.strokeStyle = '#3a4150'; ctx.lineWidth = 1.5; ctx.stroke();
+  const cx = -tb - 3, cy = -4;
+  ctx.beginPath(); ctx.roundRect(cx - 10, cy - 7, 20, 13, 5.5); fillOL(ctx, '#1d222c', 1.3);
+  ctx.fillStyle = '#2b3240'; ctx.beginPath(); ctx.roundRect(cx - 8.6, cy - 5.6, 17.2, 3, 1.5); ctx.fill();
+  // zip with a gold bar and a cash bundle showing
+  ctx.save(); ctx.translate(cx + 1, cy - 7.2); ctx.rotate(-0.12);
+  ctx.beginPath(); ctx.moveTo(-6, 1); ctx.lineTo(-4.8, -1.8); ctx.lineTo(1.6, -1.8); ctx.lineTo(2.8, 1); ctx.closePath(); fillOL(ctx, '#e8b93a', 0.8);
+  ctx.fillStyle = '#fff0b0'; ctx.fillRect(-4, -1.2, 4.6, 0.6);
+  ctx.beginPath(); ctx.roundRect(3.2, -1.6, 4.4, 2.8, 0.4); fillOL(ctx, '#4f8a5a', 0.7);
+  ctx.fillStyle = '#e6e0c8'; ctx.fillRect(4.9, -1.6, 0.9, 2.8);
+  ctx.restore();
+  ctx.strokeStyle = '#8d95a3'; ctx.lineWidth = 0.6; ctx.beginPath(); ctx.moveTo(cx - 8, cy - 5.6); ctx.lineTo(cx + 8, cy - 5.6); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.1)'; ctx.beginPath(); ctx.roundRect(cx - 7, cy - 2, 14, 1.4, 0.7); ctx.fill();
   ctx.restore();
 }
 
@@ -1078,12 +1106,11 @@ export function characterBox(heightPx: number, look: Look, facing: 1 | -1): { x0
 
 const SKINS = ['#f1c7a5', '#e0ac85', '#c98d62', '#a86d47', '#8a5434', '#6b3f26', '#4f2e1c'];
 const HAIRS = ['#1b1512', '#2e211a', '#4a3324', '#6b4a2e', '#8c8c8c', '#c9c4bc', '#24201c'];
-// private security, not police: charcoal and black suits, dark polos, dark softshells
-const SUITS = ['#2d3037', '#222429', '#383b43', '#2a2c33'];
-const POLOS = ['#3d434c', '#474b53', '#343a42', '#4a4440'];
-const FLEECES = ['#2f343c', '#26292f', '#3b3436'];
-const TIES = ['#1b1d24', '#4a222b', '#1f2b45', '#3a3d45', '#2b3a33'];
-const SUPERVISOR = ['#5c616a', '#666a72', '#585c64'];
+// building security staff, not police: navy or maroon blazers, navy, maroon or slate zip fleeces
+const BLAZERS = ['#1f2c4c', '#243560', '#1c2744', '#5a2232', '#4c1d2b'];
+const FLEECES = ['#23314f', '#4f2231', '#3e4756', '#2b3b5e', '#47505e'];
+const TIES = ['#7a2433', '#1b2236', '#3c4a63', '#5c4a2a', '#2f3b55'];
+const SUPERVISOR = ['#6c717a', '#767a83', '#62666f'];
 
 /** A stable look for a guard from its id: outfit, build, height, skin, hair and hairstyle all vary. */
 export function guardLook(g: { id: string; deep?: boolean; item?: string; woman?: boolean }): Look {
@@ -1093,8 +1120,8 @@ export function guardLook(g: { id: string; deep?: boolean; item?: string; woman?
   const pick = <T,>(a: T[]) => a[r(a.length)];
   const woman = !!g.woman, deep = !!g.deep;
   const roll = r(100);
-  const outfit: Look['outfit'] = deep ? 'blazer' : roll < 44 ? 'blazer' : roll < 78 ? 'polo' : 'fleece';
-  const body = deep ? pick(SUPERVISOR) : outfit === 'blazer' ? pick(SUITS) : outfit === 'polo' ? pick(POLOS) : pick(FLEECES);
+  const outfit: Look['outfit'] = deep ? 'blazer' : roll < 55 ? 'blazer' : 'fleece';
+  const body = deep ? pick(SUPERVISOR) : outfit === 'blazer' ? pick(BLAZERS) : pick(FLEECES);
   const skin = pick(SKINS);
   const DARK = ['#1b1512', '#2e211a', '#4a3324', '#24201c', '#6b4a2e'];
   let hair = woman ? pick([...DARK, '#7a3b22', '#1b1512']) : r(10) === 0 ? pick(['#8c8c8c', '#c9c4bc']) : pick(DARK);
@@ -1103,10 +1130,11 @@ export function guardLook(g: { id: string; deep?: boolean; item?: string; woman?
   if (!woman && hairdo === 2 && r(2) === 0) hair = pick(['#8c8c8c', '#c9c4bc']);
   // a high top in a light brown reads as a helmet: keep it dark
   if (!woman && hairdo === 3) hair = pick(['#1b1512', '#24201c', '#2e211a']);
-  const capRoll = r(100);
-  const cap: Look['cap'] = woman || deep ? 'none' : capRoll < 10 ? 'ball' : 'none';
+  r(100); // keep the random stream stable for the fields below
+  const cap: Look['cap'] = 'none';
+  const tie = !woman && (deep || r(100) < 50);
   return {
-    kind: 'guard', skin, hair, body, trim: pick(TIES), cap,
+    kind: 'guard', skin, hair, body, trim: pick(TIES), cap, tie,
     build: woman ? r(60) / 100 : r(100) / 100,
     height: woman ? 0.92 + r(9) / 100 : 0.95 + r(13) / 100,
     deep, item: g.item, woman, outfit, hairdo, beard: !woman && r(100) < 30,
@@ -1115,9 +1143,11 @@ export function guardLook(g: { id: string; deep?: boolean; item?: string; woman?
 
 /** The three player covers. */
 export function playerLook(cover: 'cleaner' | 'tech' | 'newhire', skin = '#c98d62', hair = '#1b1512'): Look {
-  if (cover === 'cleaner') return { kind: 'player', cover, skin, hair, body: '#1f7f7a', trim: '#16524f', cap: 'beanie', build: 0.35, height: 0.98 };
+  // Agnes, the cleaner: a woman, hair tied back in a bun, teal tunic and gloves
+  if (cover === 'cleaner') return { kind: 'player', cover, skin, hair, body: '#1f7f7a', trim: '#16524f', cap: 'none', build: 0.3, height: 0.96, woman: true, hairdo: 1 };
   if (cover === 'tech') return { kind: 'player', cover, skin, hair, body: '#e0651f', trim: '#d7dde2', cap: 'hardhat', build: 0.5, height: 1.0 };
-  return { kind: 'player', cover, skin, hair, body: '#5b6270', trim: '#c23a3a', cap: 'none', build: 0.25, height: 1.0 };
+  // Jordan, the new hire: light blue shirt, sleeves rolled, chinos, an orange VISITOR lanyard and a folder
+  return { kind: 'player', cover, skin, hair, body: '#a9cbe8', trim: '#ff8a1f', cap: 'none', build: 0.25, height: 1.0, hairdo: 4 };
 }
 
 /** The Chief. */
@@ -1154,6 +1184,6 @@ export function spriteFrame(look: Look, pose: Pose, t: number): { key: string; t
 const lookKeys = new WeakMap<Look, string>();
 export function lookKey(look: Look): string {
   let k = lookKeys.get(look);
-  if (!k) { k = [look.kind, look.skin, look.hair, look.body, look.trim, look.cap, look.build, look.height, look.cover ?? '', look.deep ? 1 : 0, look.item ?? '', look.woman ? 1 : 0, look.outfit ?? '', look.hairdo ?? '', look.beard ? 1 : 0].join('|'); lookKeys.set(look, k); }
+  if (!k) { k = [look.kind, look.skin, look.hair, look.body, look.trim, look.cap, look.build, look.height, look.cover ?? '', look.deep ? 1 : 0, look.item ?? '', look.woman ? 1 : 0, look.outfit ?? '', look.hairdo ?? '', look.beard ? 1 : 0, look.tie ? 1 : 0].join('|'); lookKeys.set(look, k); }
   return k;
 }

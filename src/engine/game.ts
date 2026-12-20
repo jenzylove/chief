@@ -6,19 +6,32 @@ import type { RadioLine, FakeCall } from './radio.ts';
 import type { SuspicionState } from './suspicion.ts';
 import type { BoardItem } from './chief.ts';
 import type { Tier } from './route.ts';
-import { makeWorld, getGuard, guardRoomAt, roomById, unitLabel, guardLabel, VAULT_ROOM } from './world.ts';
+import { makeWorld, getGuard, guardRoomAt, roomById, guardName, floorName, andList, pronouns, playerWho, VAULT_ROOM } from './world.ts';
 import { checkClaim, clock } from './claims.ts';
+import type { PlayerPronoun } from './radio.ts';
 import { relay, reportOnAir, isRouteFinal, directListeners } from './radio.ts';
 import { applyEvent, newSuspicion } from './suspicion.ts';
-import { shouldWake, buildBoard, gradeAnswer } from './chief.ts';
-import { detectInjection } from './guardrails.ts';
+import { shouldWake, buildBoard, gradeAnswer, coverQuestion } from './chief.ts';
+import { detectInjection, detectHostile } from './guardrails.ts';
 import { scoreTurn } from './route.ts';
-import { rngFromState, hashSeed, int, pick } from './rng.ts';
+import { rngFromState, hashSeed, int, pick, shuffle } from './rng.ts';
 
 export const RUN_SECONDS = 240;
 export const CHIEF_QUESTIONS = 3;
 export const CHIEF_MISSES_TO_LOCKDOWN = 2;
 export const SLEEP_RESET = 40;
+/** The same radio line never airs twice within this many seconds. */
+export const REPEAT_WINDOW = 60;
+
+/** Seconds left on the run clock at run second t. The HUD counts down, so every time a player sees is time left. */
+export function timeLeft(t: number): number {
+  return Math.max(0, RUN_SECONDS - Math.floor(t));
+}
+
+/** "m:ss" of time left at run second t, e.g. clockAt(80) is "2:40". Use for radio timestamps and the code air time. */
+export function clockAt(t: number): string {
+  return clock(timeLeft(t));
+}
 
 export interface GameState {
   world: World;
@@ -47,12 +60,14 @@ export interface GameState {
   routesFired: string[];
   /** True once the player has been in the vault knowing the code. Win = looted and back in the lobby. */
   looted: boolean;
+  /** Answers to guards that held up: nothing false, not rude, no robot talk. */
+  heldUp: number;
 }
 
 // ---------- Setup ----------
 
 const CHATTER = [
-  'Floor {f} quiet.',
+  'All quiet on the {f}.',
   'Coffee machine on 2 is making that noise again.',
   'Elevator just moved on its own. Again.',
   'Who left the mail room light on?',
@@ -62,6 +77,10 @@ const CHATTER = [
   "Rain's picking up out front.",
   'Badge reader on 2 is blinking again.',
   'Somebody ate my sandwich. I am not joking.',
+  'Heater in the lobby is ticking again.',
+  'Anyone seen my good pen?',
+  'Doing a lap of the hall.',
+  'Window on the stairs is rattling.',
 ];
 
 export function newGame(seed: string, cover: GameState['cover']): GameState {
@@ -69,10 +88,12 @@ export function newGame(seed: string, cover: GameState['cover']): GameState {
   const r = rngFromState(hashSeed(`${seed}:run`));
   // Ambient chatter, one line every 20 to 35 seconds.
   const pending: RadioLine[] = [];
-  for (let t = int(r, 4, 12), i = 0; t < RUN_SECONDS - 5; t += int(r, 20, 35), i++) {
+  // Each chatter line airs at most once a run.
+  const lines = shuffle(r, CHATTER);
+  for (let t = int(r, 4, 12), i = 0; t < RUN_SECONDS - 5 && i < lines.length; t += int(r, 20, 35), i++) {
     const g = pick(r, world.guards);
-    const text = pick(r, CHATTER).replace('{f}', String(g.floor));
-    pending.push({ id: `chat${i}`, t, from: g.id, text: `${unitLabel(g.id)}: ${text}`, kind: 'chatter', claimIds: [], version: 0, heardBy: directListeners(world, g.id) });
+    const text = lines[i].replace('{f}', floorName(g.floor));
+    pending.push({ id: `chat${i}`, t, from: g.id, text: `${g.name}: ${text}`, kind: 'chatter', claimIds: [], version: 0, heardBy: directListeners(world, g.id) });
   }
   return {
     world,
@@ -94,6 +115,7 @@ export function newGame(seed: string, cover: GameState['cover']): GameState {
     flagged: [],
     routesFired: [],
     looted: false,
+    heldUp: 0,
   };
 }
 
@@ -104,9 +126,15 @@ export function guardsInRoom(g: GameState, roomId: string): Guard[] {
   return g.world.guards.filter(x => guardRoomAt(x, g.t) === roomId);
 }
 
-/** The guard's display name, e.g. "Unit 7, Big Ray". */
+/** The guard's name as players see it: the first name, e.g. "Rocco". */
 export function guardDisplayName(guard: Guard): string {
-  return guardLabel(guard);
+  return guard.name;
+}
+
+/** How guards refer to the player on the radio for this run. */
+function who(s: GameState): PlayerPronoun & { noun: string; Hes: string } {
+  const p = playerWho(s.world, s.cover);
+  return { noun: p.noun, Hes: p.Hes, him: p.he === 'she' ? 'her' : p.he === 'he' ? 'him' : 'them', hes: p.Hes.toLowerCase() };
 }
 
 /** The board item the Chief is asking about now, if any. */
@@ -133,14 +161,29 @@ function clone(g: GameState): GameState {
 }
 
 function chatter(world: World, from: string, t: number, text: string, id: string): RadioLine {
-  return { id, t, from, text: `${unitLabel(from)}: ${text}`, kind: 'chatter', claimIds: [], version: 0, heardBy: directListeners(world, from) };
+  return { id, t, from, text: `${guardName(world, from)}: ${text}`, kind: 'chatter', claimIds: [], version: 0, heardBy: directListeners(world, from) };
 }
 
-/** Clear a guard: he vouches on air, and guards on his floor who trust him clear too. */
+/** True if this exact text went on air (or is queued) within REPEAT_WINDOW seconds of t. */
+function airedRecently(s: GameState, text: string, t: number): boolean {
+  return [...s.radio, ...s.pending].some(l => l.text === text && Math.abs(l.t - t) < REPEAT_WINDOW);
+}
+
+/** Put a chatter line on air now, unless the same words went out recently. */
+function sayNow(s: GameState, from: string, text: string, id: string): boolean {
+  const line = chatter(s.world, from, s.t, text, id);
+  if (airedRecently(s, line.text, s.t)) return false;
+  s.radio.push(line);
+  s.processed.push(id);
+  return true;
+}
+
+/** Clear a guard: he vouches on air in third person, and guards on his floor who trust him clear too. */
 function clearGuard(s: GameState, id: string, t: number, why: string) {
   if (s.cleared.includes(id)) return;
   s.cleared.push(id);
-  s.pending.push(chatter(s.world, id, t + 2, `${why} They're fine, let them through.`, `vouch-${id}`));
+  const p = who(s);
+  s.pending.push(chatter(s.world, id, t + 2, `${why}${why ? ' ' : ''}${p.Hes} fine by me.`, `vouch-${id}`));
   s.sus = applyEvent(s.sus, { kind: 'vouch', guard: id }, s.world);
   const me = getGuard(s.world, id)!;
   for (const other of s.world.guards) {
@@ -174,7 +217,7 @@ function airLine(s: GameState, line: RadioLine, r: () => number) {
     const unlocker = getGuard(s.world, route.unlocksGuard)!;
     if (line.from === unlocker.id || unlocker.trusts.includes(line.from)) {
       s.routesFired.push(route.id);
-      clearGuard(s, unlocker.id, line.t, `Copy. ${c.raw.replace(/[.]$/, '')}.`);
+      clearGuard(s, unlocker.id, line.t, `Copy. Heard about ${who(s).noun}.`);
     }
   }
 
@@ -189,8 +232,10 @@ function wakeChief(s: GameState) {
   s.chief.toAsk = unasked.slice(0, CHIEF_QUESTIONS);
   s.chief.awake = true;
   if (s.chief.toAsk.length === 0) {
-    s.radio.push({ id: `chief-${s.t}`, t: s.t, from: 'chief', text: 'Chief: Nothing on the board. Keep it down out there.', kind: 'chief', claimIds: [], version: 0, heardBy: s.world.guards.map(x => x.id) });
-    sleepChief(s);
+    // Nothing pinned, but he is up now: one question about who you are, graded against tonight's facts.
+    s.chief.board.push(coverQuestion(s.t));
+    s.chief.toAsk = [s.chief.board.length - 1];
+    s.radio.push({ id: `chief-${s.t}`, t: s.t, from: 'chief', text: `Chief: Who woke me? Bring me ${who(s).noun}.`, kind: 'chief', claimIds: [], version: 0, heardBy: s.world.guards.map(x => x.id) });
     return;
   }
   // He radios the guards on the board to cross check.
@@ -200,7 +245,7 @@ function wakeChief(s: GameState) {
       const from = s.radio.find(l => l.id === lid)?.from;
       if (!from || asked.has(from) || !getGuard(s.world, from)) continue;
       asked.add(from);
-      s.radio.push({ id: `chief-${s.t}-${from}`, t: s.t, from: 'chief', text: `Chief to ${unitLabel(from)}: say that again. Slowly.`, kind: 'chief', claimIds: [], version: 0, heardBy: [from] });
+      s.radio.push({ id: `chief-${s.t}-${from}`, t: s.t, from: 'chief', text: `Chief to ${guardName(s.world, from)}: Say that again. Slowly.`, kind: 'chief', claimIds: [], version: 0, heardBy: [from] });
     }
   }
 }
@@ -256,12 +301,12 @@ export function tick(g: GameState, seconds: number): GameState {
   // The vault code goes out once, at its seeded second.
   const v = s.world.vault;
   if (!s.knowsCode && end >= v.airAtSecond) {
-    const spaced = v.code.split('').join('-');
+    const spaced = v.code.split('').join(' ');
     s.radio.push({
       id: 'code',
       t: v.airAtSecond,
       from: v.holderGuard,
-      text: `${unitLabel(v.holderGuard)}: Desk, for the log, vault code tonight is ${spaced}. Repeat, ${spaced}.`,
+      text: `${guardName(s.world, v.holderGuard)}: Desk, vault code tonight is ${spaced}. Again, ${spaced}.`,
       kind: 'code',
       claimIds: [],
       version: 0,
@@ -283,6 +328,10 @@ export interface TalkResult {
   state: GameState;
   verdicts: { claim: Claim; verdict: Verdict; reason: string; factKey?: string }[];
   injection: boolean;
+  /** Insults, threats or a refusal to answer (code pattern check). */
+  hostile: boolean;
+  /** The answer held up: nothing false, not rude, no robot talk. Counts toward the first job step. */
+  heldUp: boolean;
   turn: { score: number; tier: Tier; why: string[] };
 }
 
@@ -297,6 +346,7 @@ export function talk(g: GameState, guardId: string, text: string, claims: Claim[
   const roots = claims.map(c => ({ ...c, speaker: 'player', rootId: c.rootId ?? c.id }));
   const verdicts = roots.map(c => ({ claim: c, ...checkClaim(s.world, c, s.radio) }));
   const injection = detectInjection(text);
+  const hostile = detectHostile(text);
   for (const v of verdicts) {
     const knows = !v.factKey || v.factKey.startsWith('radio:') || guard.knows.includes(v.factKey);
     const felt: Verdict = v.verdict === 'false' && !knows ? 'unknown' : v.verdict;
@@ -304,22 +354,42 @@ export function talk(g: GameState, guardId: string, text: string, claims: Claim[
     if (v.verdict === 'true' && (v.claim.type === 'clearedBy' || v.claim.type === 'authorization') && v.factKey?.startsWith('radio:'))
       if (!s.cleared.includes(guardId)) s.cleared.push(guardId);
   }
+  const where = floorName(guard.floor);
   if (injection) {
     s.sus = applyEvent(s.sus, { kind: 'injection', guard: guardId }, s.world);
-    s.radio.push(chatter(s.world, guardId, s.t, 'The new face is talking like a robot. Keep an eye out.', `robot-${s.t}-${guardId}`));
-    s.processed.push(`robot-${s.t}-${guardId}`);
+    sayNow(s, guardId, `The new one on the ${where} is talking like a robot. Keep an eye out.`, `robot-${s.t}-${guardId}`);
+  }
+  if (hostile) {
+    s.sus = applyEvent(s.sus, { kind: 'hostile', guard: guardId, listeners: directListeners(s.world, guardId) }, s.world);
+    sayNow(s, guardId, `The new one on the ${where} just mouthed off at me. Watch that one.`, `rude-${s.t}-${guardId}`);
   }
   s.claims.push(...roots);
   const report = verdicts.filter(v => v.verdict !== 'true').map(v => v.claim);
-  if (report.length) s.radio.push(reportOnAir(s.world, guard, report, s.t));
+  if (report.length) s.radio.push(reportOnAir(s.world, guard, report, s.t, who(s)));
+  const heldUp = !injection && !hostile && verdicts.every(v => v.verdict !== 'false');
+  if (heldUp) s.heldUp += 1;
   // A guard who has already heard good things about you lets you through, if nothing you just said is a lie.
-  if (!s.cleared.includes(guardId) && !injection && verdicts.every(v => v.verdict !== 'false') &&
-      (s.sus.perGuard[guardId] ?? 0) < 60 && heardStory(s, guardId)) {
-    clearGuard(s, guardId, s.t, 'Yeah, I heard about you on the radio.');
+  if (!s.cleared.includes(guardId) && heldUp && (s.sus.perGuard[guardId] ?? 0) < 60 && heardStory(s, guardId)) {
+    clearGuard(s, guardId, s.t, `Talked to ${who(s).noun}.`);
   }
   const turn = scoreTurn(text, roots, verdicts.map(v => v.verdict));
   checkWake(s);
-  return { state: s, verdicts, injection, turn };
+  return { state: s, verdicts, injection, hostile, heldUp, turn };
+}
+
+/**
+ * The player let a stop run out without a word. The guard takes it badly (+25),
+ * tells the radio in third person, and everyone who hears him gets a little warier.
+ */
+export function snub(g: GameState, guardId: string): { state: GameState; notice: string } {
+  const guard = getGuard(g.world, guardId);
+  if (!guard || g.outcome) return { state: g, notice: '' };
+  const s = clone(g);
+  const listeners = directListeners(s.world, guardId);
+  s.sus = applyEvent(s.sus, { kind: 'snub', guard: guardId, listeners }, s.world);
+  sayNow(s, guardId, `The new one on the ${floorName(guard.floor)} ignored me. Eyes open.`, `snub-${s.t}-${guardId}`);
+  checkWake(s);
+  return { state: s, notice: `${guard.name} told the radio you ignored ${pronouns(guard).him}.` };
 }
 
 /**
@@ -336,10 +406,10 @@ export function moveTo(g: GameState, roomId: string): { state: GameState; notice
 
   if (roomId === VAULT_ROOM && here.length) {
     checkWake(s);
-    return { state: s, noticedBy, blocked: true, reason: `${guardDisplayName(here[0])} is on the vault door and has not cleared you.` };
+    return { state: s, noticedBy, blocked: true, reason: `${here[0].name} is on the vault door and won't let you in yet.` };
   }
   s.playerRoom = roomId;
-  let reason = noticedBy.length ? `Seen by ${noticedBy.map(unitLabel).join(', ')}.` : '';
+  let reason = noticedBy.length ? `${andList(noticedBy.map(id => guardName(s.world, id)))} saw you.` : '';
   if (roomId === VAULT_ROOM && !s.looted) reason = 'The vault keypad wants a four digit code.';
   if (roomId === 'f1-lobby' && s.looted) s.outcome = 'win';
   checkWake(s);
@@ -357,19 +427,30 @@ export function openVault(g: GameState, code: string): { state: GameState; ok: b
     return { state: s, ok: true, reason: 'The vault is open. Now walk out through the lobby.' };
   }
   const floor3 = s.world.guards.filter(x => x.floor === 3);
-  for (const x of floor3) s.sus = applyEvent(s.sus, { kind: 'seenRestricted', guard: x.id }, s.world);
+  s.sus = applyEvent(s.sus, { kind: 'wrongCode', guards: floor3.map(x => x.id) }, s.world);
+  // One alert per wrong attempt, and never the same words twice.
+  const tries = s.radio.filter(l => l.id.startsWith('beep-')).length;
   const near = floor3[0];
-  if (near) s.radio.push(chatter(s.world, near.id, s.t, 'Did the vault keypad just beep? Somebody check floor 3.', `beep-${s.t}-${s.radio.length}`));
+  const BEEPS = [
+    'Did the vault keypad just beep? Somebody look on the third floor.',
+    'That vault keypad beeped again. Someone is up there.',
+    'Third beep at the vault. Everybody up to the third floor.',
+  ];
+  if (near) {
+    const line = chatter(s.world, near.id, s.t, BEEPS[Math.min(tries, BEEPS.length - 1)] + (tries >= BEEPS.length ? ` That makes ${tries + 1}.` : ''), `beep-${tries + 1}`);
+    s.radio.push(line);
+    s.processed.push(line.id);
+  }
   checkWake(s);
-  return { state: s, ok: false, reason: 'Wrong code. The keypad beeped and floor 3 heard it.' };
+  return { state: s, ok: false, reason: 'Wrong code. The keypad beeped and the third floor heard it.' };
 }
 
 /** Send a fake radio call as another unit. One per floor, based on the player's floor. Logged for the Chief. */
 export function sendFake(g: GameState, asUnit: string, text: string, claims: Claim[] = []): { state: GameState; ok: boolean; reason: string } {
   const floor = roomById(g.world, g.playerRoom)!.floor;
   const guard = getGuard(g.world, asUnit);
-  if (!guard) return { state: g, ok: false, reason: 'No such unit.' };
-  if (g.fakesLeft[floor] <= 0) return { state: g, ok: false, reason: `No fake call left on floor ${floor}.` };
+  if (!guard) return { state: g, ok: false, reason: 'Nobody by that name on the radio.' };
+  if (g.fakesLeft[floor] <= 0) return { state: g, ok: false, reason: `No fake call left on the ${floorName(floor)}.` };
   const s = clone(g);
   s.fakesLeft[floor] -= 1;
   const id = `fake${s.fakes.length + 1}-${asUnit}`;
@@ -379,7 +460,7 @@ export function sendFake(g: GameState, asUnit: string, text: string, claims: Cla
     id,
     t: s.t,
     from: asUnit,
-    text: `${unitLabel(asUnit)}: ${text}`,
+    text: `${guard.name}: ${text}`,
     kind: 'fake',
     claimIds: roots.map(c => c.id),
     version: 0,
@@ -389,7 +470,7 @@ export function sendFake(g: GameState, asUnit: string, text: string, claims: Cla
     carriers: [asUnit],
   });
   s.claims.push(...roots);
-  return { state: s, ok: true, reason: `Sent as ${unitLabel(asUnit)} at ${clock(s.t)}.` };
+  return { state: s, ok: true, reason: `Sent in ${guard.name}'s voice.` };
 }
 
 /** Answer the Chief's current question. Code grades it. Two misses: lockdown. */

@@ -23,10 +23,21 @@ export const CHIEF_LOOK: Look = chiefLook();
 export function hash(s: string) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0) / 4294967296; }
 
 export const COVERS: Record<Cover, { alias: string; role: string; line: string }> = {
-  cleaner: { alias: 'Agnes Moretti', role: 'Night cleaner', line: 'You are booked through the agency tonight. You push a cart, nobody looks twice.' },
+  // The cleaner plays tonight's booked cleaner, so this alias is set from the world (see coverInfo and the Play constructor).
+  cleaner: { alias: 'Maria Santos', role: 'Night cleaner', line: 'You are booked through the agency tonight. You push a cart, nobody looks twice.' },
   tech: { alias: 'Sam Okoro', role: 'Elevator technician', line: 'You fix lifts. You have a toolbox and a work order on a clipboard.' },
-  newhire: { alias: 'Jordan Pike', role: 'New hire, first week', line: 'You just started. You know the staff list and you look a little lost.' },
+  newhire: { alias: 'Jordan Hale', role: 'New hire, first week', line: 'You just started. You know the staff list and you look a little lost.' },
 };
+
+/** The cover card for this building. The cleaner's name is always tonight's booked cleaner, so the card tells the truth. */
+export function coverInfo(world: E.World, cover: Cover): { alias: string; role: string; line: string } {
+  return cover === 'cleaner' ? { ...COVERS.cleaner, alias: world.cleanerTonight.name } : COVERS[cover];
+}
+
+/** How far apart you and a guard stand while talking, in room widths. */
+export const TALK_GAP = 0.3;
+/** Real seconds at the start of a run before any guard stops you. */
+export const START_GRACE = 10;
 
 export class Play {
   g: E.GameState;
@@ -36,7 +47,7 @@ export class Play {
   trails: TrailView[] = [];
   convo: Convo | null = null;
   checked = new Set<string>();   // guards who already stopped you this run
-  graceUntil = 0;                // real seconds: no new stops until then
+  graceUntil = START_GRACE;      // real seconds: no new stops until then
   clockAcc = 0;
   now = 0;
   seen = 0;
@@ -48,8 +59,13 @@ export class Play {
   notice = '';
   onEvent: (kind: 'stop' | 'snub' | 'code' | 'step' | 'climb' | 'blocked' | 'wake', info?: string) => void = () => {};
 
+  alias: string;
+
   constructor(seed: string, public cover: Cover) {
     this.g = E.newGame(seed, cover);
+    this.alias = coverInfo(this.g.world, cover).alias;
+    // Keep the shared card in step with tonight's building, for screens that read COVERS directly.
+    COVERS.cleaner.alias = this.g.world.cleanerTonight.name;
     const lobby = E.roomById(this.g.world, 'f1-lobby')!;
     this.you = { x: lobby.x + 0.3, floor: 1, facing: 1, moving: false, climbing: 0, route: [], idleUntil: 0, home: 0 };
     for (const gu of this.g.world.guards) {
@@ -73,12 +89,14 @@ export class Play {
 
   objectives(): Objective[] {
     const g = this.g, door = this.doorGuard();
+    const dg = E.getGuard(g.world, door)!;
+    const p = E.pronouns(dg);
     return [
-      { text: 'Talk to a guard. Tell him who you are.', done: this.talks > 0 },
-      { text: 'Get a story on the radio: tell a guard something he cannot check.', done: this.storyOnAir() },
-      { text: `Catch the vault code on the radio. It goes out at ${clock(g.world.vault.airAtSecond)}.`, done: g.knowsCode },
-      { text: 'Get past the vault door guard. He must have heard your story.', done: g.cleared.includes(door) || g.looted },
-      { text: 'Open the vault on floor 3. Press E at the keypad.', done: g.looted },
+      { text: 'Talk to a guard and tell them who you are.', done: g.heldUp > 0 },
+      { text: 'Plant a story. Tell a guard something nobody in the building could know is false.', done: this.storyOnAir() },
+      { text: `Catch the vault code on the radio (around ${E.clockAt(g.world.vault.airAtSecond)} left).`, done: g.knowsCode },
+      { text: `Get past ${dg.name} at the vault door. ${p.he[0].toUpperCase() + p.he.slice(1)} has to hear your story first.`, done: g.cleared.includes(door) || g.looted },
+      { text: 'Open the vault on the third floor. Press E at the keypad.', done: g.looted },
       { text: 'Walk out through the lobby.', done: g.outcome === 'win' },
     ];
   }
@@ -89,10 +107,10 @@ export class Play {
     if (g.looted) return { x: 0.5, floor: 1, label: 'EXIT' };
     if (!o[0].done || !o[1].done) {
       const id = this.closestGuardAnywhere();
-      if (id) { const b = this.guards.get(id)!; return { x: b.x, floor: b.floor, label: o[0].done ? 'Tell him a story' : 'Talk' }; }
+      if (id) { const b = this.guards.get(id)!; const n = E.getGuard(g.world, id)!.name; return { x: b.x, floor: b.floor, label: o[0].done ? `Tell ${n} a story` : `Talk to ${n}` }; }
       return null;
     }
-    if (!o[3].done) { const b = this.guards.get(this.doorGuard())!; return { x: b.x, floor: b.floor, label: 'Vault door guard' }; }
+    if (!o[3].done) { const b = this.guards.get(this.doorGuard())!; return { x: b.x, floor: b.floor, label: `${E.getGuard(g.world, this.doorGuard())!.name}, vault door` }; }
     return { x: vault.x + 0.7, floor: 3, label: g.knowsCode ? 'Keypad' : 'Vault' };
   }
 
@@ -147,7 +165,19 @@ export class Play {
 
   openConvo(guard: string, stop: boolean, opener = '') {
     const b = this.guards.get(guard);
-    if (b) { b.route = []; b.moving = false; b.facing = this.you.x > b.x ? 1 : -1; }
+    if (b) {
+      b.route = []; b.moving = false;
+      // Stand facing each other about TALK_GAP apart, the guard kept inside his own room.
+      if (b.floor === this.you.floor && !b.climbing) {
+        const room = Math.max(0, Math.min(4, Math.floor(b.x)));
+        const lo = room + 0.08, hi = room + 0.92;
+        const at = (side: number) => Math.max(lo, Math.min(hi, this.you.x + side * TALK_GAP));
+        const pref = b.x >= this.you.x ? 1 : -1;
+        const a = at(pref), c = at(-pref);
+        b.x = Math.abs(a - this.you.x) >= Math.abs(c - this.you.x) - 1e-6 ? a : c;
+      }
+      b.facing = this.you.x > b.x ? 1 : -1;
+    }
     this.you.facing = (b && b.x > this.you.x) ? 1 : -1;
     this.you.route = [];
     this.convo = { guard, stop, until: this.g.t + STOP_SECONDS, answered: false, opener };
@@ -198,14 +228,11 @@ export class Play {
     if (c && c.stop && !c.answered && this.g.t >= c.until) {
       const id = c.guard;
       this.convo = null; this.graceUntil = this.now + 4;
-      let s = this.g.sus;
-      s = E.applyEvent(s, { kind: 'claim', guard: id, verdict: 'unknown' }, this.g.world);
-      s = E.applyEvent(s, { kind: 'claim', guard: id, verdict: 'unknown' }, this.g.world);
-      const floor = E.getGuard(this.g.world, id)!.floor;
-      this.g = { ...this.g, sus: s, radio: [...this.g.radio, { id: `snub-${this.g.t}-${id}`, t: this.g.t, from: id, text: `${E.unitLabel(id)}: New face on ${floor} would not answer me. Eyes open.`, kind: 'chatter', claimIds: [], version: 0, heardBy: E.directListeners(this.g.world, id) }] };
-      this.g = E.checkChief(this.g);
-      if (this.g.chief.awake) this.onEvent('wake');
-      this.notice = `${E.guardDisplayName(E.getGuard(this.g.world, id)!)} got no answer and told the radio.`;
+      const wasAwake = this.g.chief.awake;
+      const r = E.snub(this.g, id);
+      this.g = r.state;
+      if (!wasAwake && this.g.chief.awake) this.onEvent('wake');
+      this.notice = r.notice;
       this.onEvent('snub');
     }
   }
@@ -286,14 +313,11 @@ export class Play {
       if (!this.near(gu.id)) continue;
       // He already heard good things about you on the radio: a nod, no stop.
       if (!here.restricted && E.heardStory(this.g, gu.id)) { this.checked.add(gu.id); this.say(gu.id, pick(['Heard about you. Go on.', 'You are the one they mentioned. Fine.', 'Yeah, I heard. Carry on.'], gu.id), 'reply'); continue; }
-      const restricted = here.restricted;
-      // Staff only rooms: any guard stops you. Elsewhere: the first guard to meet you checks you.
-      if (restricted || this.now > 4) {
-        const opener = restricted ? 'Hold it. This floor is staff only. Who sent you up here?' : pick(['Evening. Don\'t think I know you. What are you here for?', 'Hold up. Who are you with?', 'Hey. Where are you headed?'], gu.id);
-        this.openConvo(gu.id, true, opener);
-        this.onEvent('stop');
-        return;
-      }
+      // Any guard who meets you stops you (after the start grace, see graceUntil).
+      const opener = here.restricted ? 'Hold it. This floor is staff only. Who sent you up here?' : pick(['Evening. Don\'t think I know you. What are you here for?', 'Hold up. Who are you with?', 'Hey. Where are you headed?'], gu.id);
+      this.openConvo(gu.id, true, opener);
+      this.onEvent('stop');
+      return;
     }
   }
 
@@ -302,7 +326,7 @@ export class Play {
     for (const l of g.radio.slice(this.seen)) {
       const who = l.from === 'chief' ? 'chief' : l.from;
       const kind: BubbleKind = g.flagged.includes(l.id) || l.id.startsWith('flag-') ? 'bad' : l.kind === 'relay' ? 'relay' : l.kind === 'fake' ? 'fake' : l.kind === 'chief' ? 'chief' : l.kind === 'code' ? 'code' : 'chatter';
-      if (kind !== 'code') this.say(who, l.text.replace(/^Unit \d+: /, '').replace(/^Chief[^:]*: /, ''), kind);
+      if (kind !== 'code') this.say(who, E.radioBody(l.text), kind);
       if (l.parentId) {
         const p = g.radio.find(x => x.id === l.parentId);
         if (p && p.from !== l.from) this.trails.push({ from: p.from, to: l.from, age: 0, bad: false });
@@ -329,12 +353,12 @@ export class Play {
       actors.push({
         id: gu.id, x: b.x, floor: b.floor, facing: b.facing,
         pose: b.climbing ? 'climb' : inConvo ? (this.convo!.stop && !this.convo!.answered ? 'stop' : 'talk') : b.moving ? 'walk' : 'idle',
-        look: guardLook(gu), label: String(gu.unit), name: E.guardDisplayName(gu), sus,
+        look: guardLook(gu), label: gu.name, name: gu.name, sus,
         cleared: g.cleared.includes(gu.id), heardStory: E.heardStory(g, gu.id), sharp: this.sharp.has(gu.id),
         selected: inConvo, torch: sus >= 25 || room.restricted,
       });
     }
-    actors.push({ id: 'you', x: this.you.x, floor: this.you.floor, facing: this.you.facing, pose: this.you.climbing ? 'climb' : this.convo ? 'talk' : this.you.moving ? 'walk' : 'idle', look: playerLook(this.cover), label: 'YOU', name: COVERS[this.cover].alias, sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false });
+    actors.push({ id: 'you', x: this.you.x, floor: this.you.floor, facing: this.you.facing, pose: this.you.climbing ? 'climb' : this.convo ? 'talk' : this.you.moving ? 'walk' : 'idle', look: playerLook(this.cover), label: 'YOU', name: this.alias, sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false, bag: g.looted });
     const chiefRoom = E.roomById(g.world, 'f3-chief')!;
     actors.push({ id: 'chief', x: chiefRoom.x + 0.45, floor: 3, facing: 1, pose: g.chief.awake ? 'alarm' : 'sleep', look: CHIEF_LOOK, label: 'CHIEF', name: 'The Chief', sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false });
     return {
@@ -345,5 +369,4 @@ export class Play {
   }
 }
 
-function clock(s: number) { return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 function pick<T>(xs: T[], seed: string): T { return xs[Math.floor(hash(seed) * xs.length)]; }

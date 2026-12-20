@@ -9,9 +9,18 @@ export type SusEvent =
   | { kind: 'seenRestricted'; guard: string }
   | { kind: 'quietTick'; seconds: number }
   | { kind: 'vouch'; guard: string }
-  | { kind: 'radioContradiction'; guards: string[] };
+  | { kind: 'radioContradiction'; guards: string[] }
+  /** The player walked off a stop without a word. The guard takes it badly; whoever hears him on the radio, a little. */
+  | { kind: 'snub'; guard: string; listeners: string[] }
+  /** Insults, threats or a flat refusal to answer. */
+  | { kind: 'hostile'; guard: string; listeners: string[] }
+  /** A wrong code on the vault keypad: every guard on the third floor hears the beep. */
+  | { kind: 'wrongCode'; guards: string[] };
 
-export const DELTA = { true: -8, unknown: 6, false: 25, injection: 20, seenRestricted: 12, vouch: -15, contradiction: 15, coolPer5s: 1 };
+export const DELTA = {
+  true: -8, unknown: 6, false: 25, injection: 20, seenRestricted: 12, vouch: -15, contradiction: 15, coolPer5s: 1,
+  snub: 25, hostile: 20, heardReport: 12, wrongCode: 30,
+};
 
 const clamp = (n: number) => Math.max(0, Math.min(100, n));
 
@@ -61,6 +70,14 @@ export function applyEvent(s: SuspicionState, e: SusEvent, world: World): Suspic
     }
     case 'radioContradiction':
       for (const id of new Set(e.guards)) add(id, DELTA.contradiction);
+      break;
+    case 'snub':
+    case 'hostile':
+      add(e.guard, e.kind === 'snub' ? DELTA.snub : DELTA.hostile);
+      for (const id of new Set(e.listeners)) if (id !== e.guard) add(id, DELTA.heardReport);
+      break;
+    case 'wrongCode':
+      for (const id of new Set(e.guards)) add(id, DELTA.wrongCode);
       break;
   }
   return { perGuard: per, building: buildingOf(per) };

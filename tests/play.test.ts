@@ -37,7 +37,7 @@ describe('the controller', () => {
 
   it('a guard who meets you stops you, and ignoring him costs suspicion and a radio report', () => {
     const p = new Play(SEED, 'cleaner');
-    run(p, 5);
+    run(p, 11);
     // put a guard next to the player
     const id = p.g.world.guards[0].id;
     const b = p.guards.get(id)!;

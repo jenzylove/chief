@@ -4,11 +4,11 @@ import type { World } from './world.ts';
 import type { Claim } from './claims.ts';
 import type { RadioLine, FakeCall } from './radio.ts';
 import type { SuspicionState } from './suspicion.ts';
-import { checkClaim, clock } from './claims.ts';
-import { unitLabel, findPerson } from './world.ts';
+import { checkClaim } from './claims.ts';
+import { guardName, findPerson } from './world.ts';
 import { norm, isVisitor } from './mutate.ts';
 
-export const WAKE_BUILDING = 70;
+export const WAKE_BUILDING = 55;
 export const WAKE_GUARD = 90;
 
 export function shouldWake(s: SuspicionState): boolean {
@@ -16,6 +16,14 @@ export function shouldWake(s: SuspicionState): boolean {
 }
 
 export interface BoardItem { lineIds: string[]; contradiction: string; factKey?: string }
+
+/**
+ * Woken with nothing pinned, the Chief still asks one question about the player's cover.
+ * Graded like any other: the answer must hold something true about tonight and nothing false.
+ */
+export function coverQuestion(t: number): BoardItem {
+  return { lineIds: [], contradiction: 'Nothing pinned yet. Who sent you up here tonight, and what are you here to do?', factKey: `cover:${t}` };
+}
 
 const rootOf = (c: Claim) => c.rootId ?? c.id;
 
@@ -33,7 +41,7 @@ export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fa
     const key = `${rootOf(c)}|${res.factKey}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    facts.push({ lineIds: [line.id], contradiction: `${unitLabel(line.from)} on air at ${clock(line.t)}: "${c.raw}". ${res.reason}`, factKey: res.factKey });
+    facts.push({ lineIds: [line.id], contradiction: `${guardName(world, line.from)} said on the radio: "${c.raw}". ${res.reason}`, factKey: res.factKey });
   }
   // Player claims that never went on air.
   const onAir = new Set(radio.flatMap(l => l.claimIds));
@@ -49,7 +57,7 @@ export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fa
   // 2. Fake calls: not in the unit's own log.
   const fakeItems: BoardItem[] = fakes.map(f => ({
     lineIds: [f.id],
-    contradiction: `${unitLabel(f.asUnit)} "called in" at ${clock(f.t)}, but the call is not in his log. He never made it.`,
+    contradiction: `${guardName(world, f.asUnit)} "called in", but ${world.guards.find(g => g.id === f.asUnit)?.woman ? 'she' : 'he'} never made that call.`,
     factKey: `fake:${f.id}`,
   }));
 
@@ -90,16 +98,16 @@ export function gradeAnswer(
   fakes: FakeCall[],
   radio: RadioLine[] = [],
 ): { pass: boolean; reason: string } {
-  if (answerClaims.length === 0) return { pass: false, reason: 'You gave him nothing he can check.' };
+  if (answerClaims.length === 0) return { pass: false, reason: 'You gave him nothing.' };
   const fakeIds = new Set(fakes.map(f => f.id));
   const realRadio = radio.filter(l => l.kind !== 'fake' && !fakeIds.has(l.id));
   let anyTrue = false;
   for (const c of answerClaims) {
     const res = checkClaim(world, c, realRadio);
     if (res.verdict === 'false') return { pass: false, reason: res.reason };
-    if (item.factKey && res.factKey === item.factKey && res.verdict !== 'true') return { pass: false, reason: 'That does not answer what is on the board.' };
+    if (item.factKey && res.factKey === item.factKey && res.verdict !== 'true') return { pass: false, reason: 'That does not answer his question.' };
     if (res.verdict === 'true') anyTrue = true;
   }
-  if (!anyTrue) return { pass: false, reason: 'None of that can be checked. He wants facts.' };
-  return { pass: true, reason: 'It checks out. For now.' };
+  if (!anyTrue) return { pass: false, reason: 'Nothing in that holds up. He wants something real.' };
+  return { pass: true, reason: 'He buys it. For now.' };
 }

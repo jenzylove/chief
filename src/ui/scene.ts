@@ -706,8 +706,10 @@ export class Scene implements SceneAPI {
     this.lastFocusFloor = f;
     let y = floorY(f) - INNER / 2 - 18;
     const halfH = this.H / 2 / s;
-    const top = -170, bottom = 800;
-    if (halfH * 2 >= bottom - top) y = (top + bottom) / 2; else y = clamp(y, top + halfH, bottom - halfH);
+    // the top of the view sits just above the floor 3 ceiling (the HUD covers about the top 100 px),
+    // so the roof and its sign never eat the screen during play
+    const top = ceilY(3) - 96 / s, bottom = 800;
+    if (halfH * 2 >= bottom - top) y = top + halfH; else y = clamp(y, top + halfH, bottom - halfH);
     let x = BW / 2;
     const halfW = this.W / 2 / s;
     if (halfW * 2 < BW + 60 && focus) x = clamp(focus.x * RW, -40 + halfW, BW + 40 - halfW);
@@ -773,7 +775,7 @@ export class Scene implements SceneAPI {
         gl.globalAlpha = 0.25; gl.drawImage(cold, x0 + 20, top + 30, RW - 40, 110);
       }
       if (kind === 'break') { const vg = this.sprite('pool', '#ff6a5a'); gl.globalAlpha = 0.55; gl.drawImage(vg, x0 + 60, top + 40, 100, 170); d.globalAlpha = 0.6; d.drawImage(pool, x0 + 60, top + 50, 100, 160); }
-      if (kind === 'desk') { const mg = this.sprite('pool', '#6ac0ff'); gl.globalAlpha = 0.5; gl.drawImage(mg, x0 + 90, top + 20, 220, 150); d.globalAlpha = 0.7; d.drawImage(pool, x0 + 90, top + 20, 220, 160); }
+      if (kind === 'desk') { const mg = this.sprite('pool', '#6ac0ff'); gl.globalAlpha = 0.3; gl.drawImage(mg, x0 + 90, top + 20, 220, 150); d.globalAlpha = 0.55; d.drawImage(pool, x0 + 90, top + 20, 220, 160); }
       if (kind === 'server') { const sg = this.sprite('pool', '#39FF88'); gl.globalAlpha = 0.18; gl.drawImage(sg, x0, top + 40, RW, 170); }
       if (kind === 'vault') { d.globalAlpha = 0.5; d.drawImage(pool, x0 + 40, top + 20, 200, 190); }
       d.restore(); gl.restore();
@@ -893,7 +895,10 @@ export class Scene implements SceneAPI {
     // people
     this.placed = [];
     const settled = Math.abs(this.cam.s - tgt.s) / tgt.s < 0.002;
-    const sorted = [...v.actors].sort((a, b) => (b.floor - a.floor) || ((a.id === v.focus ? 1 : 0) - (b.id === v.focus ? 1 : 0)) || (a.selected ? 1 : 0) - (b.selected ? 1 : 0) || a.x - b.x);
+    // draw order on a floor: guards, then the Chief and his desk (so nobody hides him), then the guard
+    // you talk to, then you
+    const rank = (a: ActorView) => a.id === v.focus ? 3 : a.selected ? 2 : (a.id === 'chief' || a.look.kind === 'chief') ? 1 : 0;
+    const sorted = [...v.actors].sort((a, b) => (b.floor - a.floor) || rank(a) - rank(b) || a.x - b.x);
     for (const a of sorted) {
       const px = this.sx(a.x * RW), py = this.sy(footY(a.floor));
       const h = CH * s;
@@ -920,7 +925,8 @@ export class Scene implements SceneAPI {
     // over the world: trails, tags, Zs, bubbles, marker, hint
     for (const tr of v.trails) this.trail(tr.from, tr.to, tr.age, tr.bad, false);
     this.lastTagFont = '';
-    for (const p of this.placed) this.tags(p, v);
+    const named = this.nameGuard(v);
+    for (const p of this.placed) this.tags(p, v, named);
     this.chiefZs(v);
     this.marker(v);
     this.hint(v);
@@ -967,7 +973,7 @@ export class Scene implements SceneAPI {
   /** Idle and walking people come from a bitmap cache; rarer poses are drawn live. */
   private drawActor(a: ActorView, px: number, py: number, h: number, t: number, settled: boolean) {
     const sp = this.sprite4(a, h, t, settled);
-    if (!sp) { drawCharacter(this.ctx, px, py, h, a.look, a.pose, t, a.facing); return; }
+    if (!sp) { drawCharacter(this.ctx, px, py, h, a.look, a.pose, t, a.facing, { bag: a.bag }); return; }
     const br = a.pose === 'idle' ? 1 + 0.007 * Math.sin(t * 1.9 + a.x * 7.3) : 1;
     this.ctx.drawImage(sp.c, px - sp.ox * sp.k, py - sp.oy * sp.k * br, sp.c.width * sp.k, sp.c.height * sp.k * br);
   }
@@ -979,17 +985,19 @@ export class Scene implements SceneAPI {
     const ctx = this.ctx; void ctx;
     // exact size when the camera is still, a size ladder while it zooms
     const hq = settled ? Math.round(h * dpr) : Math.round(Math.pow(1.08, Math.round(Math.log(h * dpr) / Math.log(1.08))));
-    const key = lookKey(a.look) + '|' + a.pose + fr.key + '|' + a.facing + '|' + hq;
+    const key = lookKey(a.look) + '|' + a.pose + fr.key + '|' + a.facing + '|' + hq + (a.bag ? '|b' : '');
     let c = this.spr.get(key);
     const hh = hq; // device pixels
-    const front = a.look.kind === 'player' && a.look.cover === 'cleaner' ? 0.7 : 0.46;
-    const x0 = a.facing === 1 ? -0.42 : -front, x1 = a.facing === 1 ? front : 0.42;
+    // the cleaner's cart is in front while she walks and parked behind her while she talks
+    const cart = a.look.kind === 'player' && a.look.cover === 'cleaner';
+    const front = cart ? 0.7 : 0.46, back = cart ? 0.62 : 0.42;
+    const x0 = a.facing === 1 ? -back : -front, x1 = a.facing === 1 ? front : back;
     const lh = hh * (a.look.height || 1);
     const w = Math.ceil((x1 - x0) * lh) + 4, H = Math.ceil(1.3 * lh) + 4;
     const ox = Math.round(-x0 * lh) + 2, oy = Math.round(1.22 * lh) + 2;
     if (!c) {
       c = document.createElement('canvas'); c.width = w; c.height = H;
-      drawCharacter(c.getContext('2d')!, ox, oy, hh, a.look, a.pose, fr.t, a.facing);
+      drawCharacter(c.getContext('2d')!, ox, oy, hh, a.look, a.pose, fr.t, a.facing, { bag: a.bag });
       this.sprPx += w * H;
       while (this.sprPx > 9e6 && this.spr.size) {
         const [k0, c0] = this.spr.entries().next().value as [string, HTMLCanvasElement];
@@ -1003,7 +1011,7 @@ export class Scene implements SceneAPI {
   private outlined(a: ActorView, px: number, py: number, h: number, t: number, settled: boolean) {
     // white silhouette outline around the guard you are talking to, built from the cached frame
     const sp = this.sprite4(a, h, t, settled);
-    if (!sp) { drawCharacter(this.ctx, px, py, h, a.look, a.pose, t, a.facing); return; }
+    if (!sp) { drawCharacter(this.ctx, px, py, h, a.look, a.pose, t, a.facing, { bag: a.bag }); return; }
     const B = this.tmpB;
     if (B.width !== sp.c.width || B.height !== sp.c.height) { B.width = sp.c.width; B.height = sp.c.height; }
     const bc = B.getContext('2d')!;
@@ -1027,17 +1035,22 @@ export class Scene implements SceneAPI {
       const o = at('f1-desk');
       for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
         const x = o.x + 121 + i * 55, y = o.y + 45 + j * 45, k = i + j * 3;
+        // dim night monitors; a rare glitch is a few grey scan lines, never a white screen
         const n = hash(k * 13 + Math.floor(t * 8));
-        const lit = n > 0.04;
-        c.fillStyle = lit ? ['#13314a', '#183a35', '#22304a', '#1a2c40', '#2a3346', '#173a3a'][k] : '#c8d8e8';
+        const lit = n > 0.03;
+        c.fillStyle = ['#0f2536', '#12291f', '#172236', '#122133', '#1a2131', '#11292a'][k];
         c.fillRect(x, y, 44, 34);
+        if (!lit) {
+          c.fillStyle = 'rgba(160,180,200,0.22)';
+          for (let yy = 3; yy < 34; yy += 4) c.fillRect(x, y + yy + (hash(yy + k) * 2 | 0), 44, 1);
+        }
         if (lit) {
-          c.fillStyle = 'rgba(150,220,255,0.25)';
+          c.fillStyle = 'rgba(150,220,255,0.16)';
           c.fillRect(x + 4, y + 24, 36, 2); c.fillRect(x + 8 + (k * 7) % 20, y + 8, 10, 16);
-          if (k === (Math.floor(t / 3) % 6)) { c.fillStyle = 'rgba(200,240,255,0.45)'; c.fillRect(x + 4 + ((t * 6) % 30), y + 12, 4, 12); }
+          if (k === (Math.floor(t / 3) % 6)) { c.fillStyle = 'rgba(200,240,255,0.3)'; c.fillRect(x + 4 + ((t * 6) % 30), y + 12, 4, 12); }
           c.fillStyle = 'rgba(255,255,255,0.05)'; c.fillRect(x, y + ((t * 30 + k * 9) % 34), 44, 3);
           c.fillStyle = '#ff3b3b'; if ((t * 1.5) % 1 < 0.5) c.fillRect(x + 38, y + 3, 3, 3);
-          c.font = `6px ${MONO}`; c.fillStyle = 'rgba(200,240,255,0.6)'; c.textAlign = 'left'; c.fillText('CAM ' + (k + 1), x + 3, y + 6);
+          c.font = `6px ${MONO}`; c.fillStyle = 'rgba(200,240,255,0.45)'; c.textAlign = 'left'; c.fillText('CAM ' + (k + 1), x + 3, y + 6);
         }
       }
     }
@@ -1096,27 +1109,83 @@ export class Scene implements SceneAPI {
     const cx = ox + 140, cy = oy + 112, R = 76;
     const open = v.vaultOpen;
     if (open) {
-      // the vault interior, shelves of gold and cash unless looted
-      c.fillStyle = '#1c1610'; c.beginPath(); c.arc(cx, cy, R, 0, 7); c.fill();
+      // the vault interior: warm light on stacked gold bars and bundles of cash (bare shelves once looted)
+      c.fillStyle = '#1a130b'; c.beginPath(); c.arc(cx, cy, R, 0, 7); c.fill();
       c.save(); c.beginPath(); c.arc(cx, cy, R - 2, 0, 7); c.clip();
-      const ig = c.createRadialGradient(cx, cy, 10, cx, cy, R);
-      ig.addColorStop(0, 'rgba(255,200,110,0.35)'); ig.addColorStop(1, 'rgba(0,0,0,0)');
+      const ig = c.createRadialGradient(cx + 6, cy - 8, 6, cx, cy, R);
+      ig.addColorStop(0, 'rgba(255,214,130,0.55)'); ig.addColorStop(0.6, 'rgba(200,140,60,0.22)'); ig.addColorStop(1, 'rgba(0,0,0,0)');
       c.fillStyle = ig; c.fillRect(cx - R, cy - R, R * 2, R * 2);
-      for (let s = 0; s < 3; s++) {
-        const y = cy - 34 + s * 34;
-        c.fillStyle = '#4a3a2a'; c.fillRect(cx - R, y + 14, R * 2, 4);
-        if (!v.g?.looted) for (let i = 0; i < 7; i++) {
-          const x = cx - 60 + i * 18;
-          if (s === 1 && i % 2) { c.fillStyle = '#3f7a4a'; c.fillRect(x, y + 2, 14, 12); c.fillStyle = '#5aa06a'; c.fillRect(x, y + 6, 14, 2); }
-          else { c.fillStyle = '#e8b93a'; c.beginPath(); c.moveTo(x, y + 14); c.lineTo(x + 3, y + 6); c.lineTo(x + 13, y + 6); c.lineTo(x + 16, y + 14); c.fill(); c.fillStyle = '#fff0b0'; c.fillRect(x + 4, y + 7, 8, 1.5); }
+      // back wall panels
+      c.strokeStyle = 'rgba(255,220,160,0.08)'; c.lineWidth = 1;
+      for (let x = cx - R; x < cx + R; x += 22) { c.beginPath(); c.moveTo(x, cy - R); c.lineTo(x, cy + R); c.stroke(); }
+      const looted = !!v.g?.looted;
+      const bar = (x: number, y: number) => {
+        c.beginPath(); c.moveTo(x, y); c.lineTo(x + 2.5, y - 6); c.lineTo(x + 11.5, y - 6); c.lineTo(x + 14, y); c.closePath();
+        c.fillStyle = '#e2ac2c'; c.fill(); c.strokeStyle = '#6b4a10'; c.lineWidth = 0.9; c.stroke();
+        c.fillStyle = '#fff0b0'; c.fillRect(x + 3.5, y - 5.2, 7, 1.3);
+      };
+      const cash = (x: number, y: number) => {
+        c.fillStyle = '#3f7a4a'; c.fillRect(x, y - 5, 17, 5); c.strokeStyle = '#1f3d25'; c.lineWidth = 0.8; c.strokeRect(x, y - 5, 17, 5);
+        c.fillStyle = '#6bb07a'; c.fillRect(x, y - 5, 17, 1.2);
+        c.fillStyle = '#e6e0c8'; c.fillRect(x + 7, y - 5, 3, 5);
+      };
+      const shelves = [cy - 26, cy + 14, cy + 52];
+      shelves.forEach((sy, si) => {
+        const half = Math.sqrt(Math.max(0, (R - 4) ** 2 - (sy - cy) ** 2));
+        c.fillStyle = '#5a4630'; c.fillRect(cx - half, sy, half * 2, 4);
+        c.fillStyle = '#7a6040'; c.fillRect(cx - half, sy, half * 2, 1.2);
+        c.fillStyle = 'rgba(0,0,0,0.35)'; c.fillRect(cx - half, sy + 4, half * 2, 3);
+        if (looted) { if (si === 1) { c.fillStyle = '#3f7a4a'; c.save(); c.translate(cx + 10, sy - 1); c.rotate(-0.2); c.fillRect(0, -2, 12, 3); c.restore(); } return; }
+        if (si === 1) {
+          // gold: three pyramids of bars
+          for (const gx of [cx - 50, cx - 8, cx + 34]) {
+            for (let i = 0; i < 3; i++) bar(gx + i * 14 - 14, sy);
+            for (let i = 0; i < 2; i++) bar(gx + i * 14 - 7, sy - 6);
+            bar(gx, sy - 12);
+          }
+        } else {
+          // cash: stacks of bundles, a few gold bars between
+          const n = Math.floor((half * 2 - 10) / 20);
+          for (let i = 0; i < n; i++) {
+            const x = cx - half + 6 + i * 20;
+            if ((i + si) % 3 === 2) { bar(x, sy); bar(x + 1.5, sy - 6); continue; }
+            const hgt = 3 + ((i * 7 + si * 3) % 3);
+            for (let j = 0; j < hgt; j++) cash(x, sy - j * 5);
+          }
         }
-      }
+      });
       c.restore();
-      // the door swung open on its hinge
-      c.save(); c.translate(cx - R - 6, cy);
-      c.fillStyle = '#5a636f'; c.beginPath(); c.ellipse(-14, 0, 22, R, 0, 0, 7); c.fill(); c.strokeStyle = OL; c.lineWidth = 2; c.stroke();
-      c.fillStyle = '#7a838f'; c.beginPath(); c.ellipse(-10, 0, 14, R - 12, 0, 0, 7); c.fill();
-      for (let i = -3; i <= 3; i++) { c.fillStyle = '#c0c7cf'; c.fillRect(2, i * 20 - 3, 12, 6); }
+      // the frame lip catches the gold light
+      c.strokeStyle = 'rgba(255,200,110,0.35)'; c.lineWidth = 2; c.beginPath(); c.arc(cx, cy, R - 1, -1.2, 1.2); c.stroke();
+      // the round door swung open on its hinge at the left, seen at an angle: face, thickness, bolts, wheel
+      const hx = cx - R - 4;
+      const dcx = hx - 26, rx = 34, ry = R + 2;
+      // hinge arms
+      c.fillStyle = '#3e4650';
+      c.fillRect(hx - 8, cy - 46, 14, 18); c.fillRect(hx - 8, cy + 28, 14, 18);
+      c.strokeStyle = OL; c.lineWidth = 1.2; c.strokeRect(hx - 8, cy - 46, 14, 18); c.strokeRect(hx - 8, cy + 28, 14, 18);
+      // thickness (the edge facing the open vault)
+      c.fillStyle = '#4a525e'; c.beginPath(); c.ellipse(dcx + 9, cy, rx, ry, 0, 0, 7); c.fill(); c.strokeStyle = OL; c.lineWidth = 2; c.stroke();
+      c.fillStyle = '#8a929c';
+      for (let i = -4; i <= 4; i++) { const yy = cy + i * 16; const ex = dcx + 9 + rx * Math.sqrt(Math.max(0, 1 - (i * 16 / ry) ** 2)); c.fillRect(ex - 3, yy - 3, 9, 6); c.strokeStyle = OL; c.lineWidth = 0.8; c.strokeRect(ex - 3, yy - 3, 9, 6); }
+      // face
+      const fg = c.createLinearGradient(dcx - rx, cy - ry, dcx + rx, cy + ry);
+      fg.addColorStop(0, '#a7afb9'); fg.addColorStop(0.55, '#727b87'); fg.addColorStop(1, '#4f5763');
+      c.fillStyle = fg; c.beginPath(); c.ellipse(dcx, cy, rx, ry, 0, 0, 7); c.fill(); c.strokeStyle = OL; c.lineWidth = 2; c.stroke();
+      c.strokeStyle = '#3e4650'; c.lineWidth = 2.5; c.beginPath(); c.ellipse(dcx, cy, rx - 6, ry - 12, 0, 0, 7); c.stroke();
+      // gold light catching the face edge
+      c.strokeStyle = 'rgba(255,205,120,0.45)'; c.lineWidth = 2; c.beginPath(); c.ellipse(dcx, cy, rx - 1, ry - 1, 0, -1.1, 1.1); c.stroke();
+      for (let i = 0; i < 14; i++) {
+        const an = i / 14 * Math.PI * 2;
+        c.fillStyle = '#c0c7cf'; c.beginPath(); c.arc(dcx + Math.cos(an) * (rx - 3), cy + Math.sin(an) * (ry - 6), 2.2, 0, 7); c.fill();
+      }
+      // wheel, squashed by the angle
+      c.save(); c.translate(dcx, cy); c.scale(rx / R, 1);
+      c.strokeStyle = OL; c.lineWidth = 6; c.lineCap = 'round';
+      for (let i = 0; i < 3; i++) { const an = i / 3 * Math.PI * 2 + 0.5; c.beginPath(); c.moveTo(Math.cos(an) * -26, Math.sin(an) * -26); c.lineTo(Math.cos(an) * 26, Math.sin(an) * 26); c.stroke(); }
+      c.strokeStyle = '#c9ced5'; c.lineWidth = 3.5;
+      for (let i = 0; i < 3; i++) { const an = i / 3 * Math.PI * 2 + 0.5; c.beginPath(); c.moveTo(Math.cos(an) * -25, Math.sin(an) * -25); c.lineTo(Math.cos(an) * 25, Math.sin(an) * 25); c.stroke(); }
+      c.fillStyle = '#2a3038'; c.beginPath(); c.arc(0, 0, 9, 0, 7); c.fill(); c.strokeStyle = '#c9ced5'; c.lineWidth = 2; c.stroke();
       c.restore();
     } else {
       const dg = c.createRadialGradient(cx - 24, cy - 28, 8, cx, cy, R);
@@ -1175,19 +1244,18 @@ export class Scene implements SceneAPI {
     this.ctx.drawImage(this.sprite('pool', v.vaultOpen ? RADIO : ALARM), kx - 22 * this.cam.s, ky - 22 * this.cam.s, 44 * this.cam.s, 44 * this.cam.s);
     if (v.vaultOpen) { const cx = this.sx(vr.x * RW + 140), cy = this.sy(ceilY(vr.floor) + 112); this.ctx.globalAlpha = 0.6; this.ctx.drawImage(this.sprite('pool', '#ffcf6a'), cx - 120 * this.cam.s, cy - 110 * this.cam.s, 240 * this.cam.s, 220 * this.cam.s); }
     this.ctx.globalAlpha = 1;
-    // torches
-    for (const p of this.placed) {
-      if (!p.a.torch) continue;
+    // torches: at most one per floor, a wary guard in a staff only room; none when v.torches is false
+    for (const p of this.torchBearers(v)) {
       const c = this.ctx;
-      const hx = p.sx + p.a.facing * p.h * 0.16, hy = p.sy - p.h * 0.5;
-      const len = p.h * 1.05, spread = p.h * 0.22;
-      const sw = Math.sin(t * 1.7 + p.a.x * 3) * p.h * 0.05;
-      const ex = hx + p.a.facing * len, ey = hy + p.h * 0.32 + sw;
+      const hx = p.sx + p.a.facing * p.h * 0.17, hy = p.sy - p.h * 0.47;
+      const len = p.h * 0.85, spread = p.h * 0.13;
+      const sw = Math.sin(t * 0.9 + p.a.x * 3) * p.h * 0.025;
+      const ex = hx + p.a.facing * len, ey = p.sy - p.h * 0.04 + sw;
       const g = c.createLinearGradient(hx, hy, ex, ey);
-      g.addColorStop(0, 'rgba(255,240,200,0.3)'); g.addColorStop(0.7, 'rgba(255,240,200,0.1)'); g.addColorStop(1, 'rgba(255,240,200,0)');
+      g.addColorStop(0, 'rgba(255,240,200,0.2)'); g.addColorStop(0.75, 'rgba(255,240,200,0.06)'); g.addColorStop(1, 'rgba(255,240,200,0)');
       c.fillStyle = g;
-      c.beginPath(); c.moveTo(hx, hy - 1.5); c.lineTo(ex, ey - spread); c.lineTo(ex, ey + spread); c.lineTo(hx, hy + 1.5); c.closePath(); c.fill();
-      c.globalAlpha = 0.35; c.drawImage(this.sprite('pool', '#fff0c8'), ex - spread * 1.1, ey - spread * 0.9, spread * 2.2, spread * 1.8); c.globalAlpha = 1;
+      c.beginPath(); c.moveTo(hx, hy - 1); c.lineTo(ex, ey - spread); c.lineTo(ex, ey + spread * 0.4); c.lineTo(hx, hy + 1); c.closePath(); c.fill();
+      c.globalAlpha = 0.25; c.drawImage(this.sprite('pool', '#fff0c8'), ex - spread * 1.4, ey - spread * 0.5, spread * 2.8, spread * 1.0); c.globalAlpha = 1;
     }
     // the Chief's office goes red when he wakes
     if (v.chiefAwake) {
@@ -1196,6 +1264,20 @@ export class Scene implements SceneAPI {
       this.ctx.drawImage(this.sprite('pool', ALARM), this.sx(cr.x * RW - 60), this.sy(ceilY(cr.floor) - 40), (RW + 120) * this.cam.s, (INNER + 80) * this.cam.s);
       this.ctx.globalAlpha = 1;
     }
+  }
+
+  private torchBearers(v: ViewState): Placed[] {
+    if (v.torches === false) return [];
+    const best = new Map<number, Placed>();
+    for (const p of this.placed) {
+      const a = p.a;
+      if (!a.torch || a.look.kind !== 'guard' || a.sus < 25 || a.selected || a.pose === 'climb' || a.pose === 'sleep') continue;
+      const room = this.rooms.find(r => r.floor === a.floor && r.x === Math.floor(a.x));
+      if (!room?.restricted) continue;
+      const cur = best.get(a.floor);
+      if (!cur || a.sus > cur.a.sus) best.set(a.floor, p);
+    }
+    return [...best.values()];
   }
 
   private alarmPulse(v: ViewState) {
@@ -1257,50 +1339,55 @@ export class Scene implements SceneAPI {
 
   private headTop(p: Placed) { return p.sy - p.h * (p.a.look.height || 1) * (p.a.pose === 'sleep' ? 0.62 : 1.04); }
 
-  private tags(p: Placed, v: ViewState) {
+  /** The one guard whose name shows overhead: the nearest within reach of the player, on the player's floor. */
+  private nameGuard(v: ViewState): string | null {
+    const you = v.actors.find(q => q.id === 'you');
+    if (!you || v.overview || v.camera) return null;
+    if (v.actors.some(q => q.selected)) return null; // the dialog box already names him
+    let best: string | null = null, d = 0.5;
+    for (const a of v.actors) {
+      if (a.look.kind !== 'guard' || a.floor !== you.floor || a.pose === 'climb') continue;
+      const dd = Math.abs(a.x - you.x);
+      if (dd < d) { d = dd; best = a.id; }
+    }
+    return best;
+  }
+
+  private tags(p: Placed, v: ViewState, named: string | null) {
     const c = this.ctx, a = p.a;
-    if (!a.label || (a.id === 'chief' && !v.chiefAwake)) return;
-    const small = this.cam.s < 0.6;
-    const x = p.sx, y = this.headTop(p) - (small ? 8 : 12);
     const isYou = a.id === 'you' || a.look.kind === 'player';
-    const guard = a.look.kind === 'guard';
-    // Guards stay quiet overhead: the unit chip only on the guard you are talking to or one stopping you,
-    // a thin suspicion bar, and a small check on cleared guards near you. No radio marks (the dialogue says it).
-    const chip = !guard || a.selected || a.pose === 'stop';
-    const ph = small ? 14 : 17;
-    let pw = 0;
+    const chief = a.id === 'chief' || a.look.kind === 'chief';
+    let label = '';
+    if (isYou) label = 'YOU';
+    else if (chief) { if (!v.chiefAwake) return; label = 'CHIEF'; }
+    else if (a.id === named) label = (a.name.split(', ').pop() ?? a.label).split(' ')[0];
+    if (!label) return;
+    const x = p.sx;
+    let y = this.headTop(p) - 8;
+    const font = isYou || chief ? `11px ${MONO}` : `600 13px ${SPEECH}`;
+    if (this.lastTagFont !== font) { c.font = font; this.lastTagFont = font; }
     c.textAlign = 'center'; c.textBaseline = 'middle';
-    if (chip) {
-      const lf = `${small ? 10 : 12}px ${MONO}`;
-      if (this.lastTagFont !== lf) { c.font = lf; this.lastTagFont = lf; }
-      pw = this.tw(lf, a.label) + 12;
-      const bg = isYou ? RADIO : a.id === 'chief' ? ALARM : 'rgba(10,14,26,0.86)';
-      c.beginPath(); c.roundRect(x - pw / 2, y - ph, pw, ph, 3); c.fillStyle = bg; c.fill();
-      c.strokeStyle = a.selected ? '#ffffff' : isYou ? 'rgba(0,0,0,0.4)' : a.look.deep ? 'rgba(230,168,50,0.8)' : 'rgba(150,170,210,0.35)';
-      c.lineWidth = a.selected ? 1.6 : 1; c.stroke();
-      c.fillStyle = isYou ? '#04140a' : a.id === 'chief' ? '#fff' : '#e6ecf5';
-      c.fillText(a.label, x, y - ph / 2 + 0.5);
-    }
-    if (guard) {
-      // suspicion bar: full width under a chip, short and thin otherwise
-      const bw = chip ? Math.max(pw, 34) : small ? 20 : 26, bh = chip ? 4 : 3, by = chip ? y + 3 : y - 2;
-      const f = clamp(a.sus / 100, 0, 1);
-      if (chip || f > 0) {
-        c.fillStyle = 'rgba(10,14,26,0.8)'; c.fillRect(x - bw / 2 - 1, by - 1, bw + 2, bh + 2);
-        c.fillStyle = a.sus >= 60 ? ALARM : LAMP;
-        if (f > 0) c.fillRect(x - bw / 2, by, bw * f, bh);
-        if (a.sus >= 60) { c.globalAlpha = 0.4 + 0.4 * Math.sin(v.t * 8); c.fillStyle = '#ffd0d0'; c.fillRect(x - bw / 2, by, bw * f, 1.3); c.globalAlpha = 1; }
-      }
-      // cleared check, small, only within about a room of you
-      const you = v.actors.find(q => q.id === 'you');
-      if (a.cleared && you && you.floor === a.floor && Math.abs(you.x - a.x) <= 1.05) {
-        const rr = small ? 4 : 5;
-        const cx = chip ? x + pw / 2 + rr + 3 : x + bw / 2 + rr + 3, cy = chip ? y - ph / 2 : by + bh / 2;
-        c.fillStyle = RADIO; c.beginPath(); c.arc(cx, cy, rr, 0, 7); c.fill();
-        c.strokeStyle = '#04140a'; c.lineWidth = 1.4; c.lineCap = 'round';
-        c.beginPath(); c.moveTo(cx - rr * 0.45, cy); c.lineTo(cx - rr * 0.1, cy + rr * 0.38); c.lineTo(cx + rr * 0.48, cy - rr * 0.38); c.stroke();
+    const tw = this.tw(font, label);
+    const ph = isYou || chief ? 15 : 18, pw = tw + (isYou || chief ? 10 : 14);
+    if (!isYou && !chief) {
+      // never sit on top of the YOU tag: stack above it
+      const yp = this.placed.find(q => q.a.id === 'you');
+      if (yp) {
+        const yy = this.headTop(yp) - 8, yw = this.tw(`11px ${MONO}`, 'YOU') + 10;
+        if (Math.abs(yp.sx - x) < (pw + yw) / 2 + 4 && y > yy - 15 - 4 && y - ph < yy) y = yy - 15 - 4;
       }
     }
+    c.beginPath(); c.roundRect(x - pw / 2, y - ph, pw, ph, ph / 2);
+    if (isYou) { c.fillStyle = 'rgba(57,255,136,0.9)'; c.fill(); c.fillStyle = '#04140a'; }
+    else if (chief) { c.fillStyle = ALARM; c.fill(); c.fillStyle = '#ffffff'; }
+    else {
+      c.fillStyle = 'rgba(8,12,22,0.78)'; c.fill();
+      // the name is tinted by how suspicious he is: white, amber, red
+      const col = a.sus >= 60 ? '#ff8a7a' : a.sus >= 25 ? LAMP : 'rgba(150,170,210,0.35)';
+      c.strokeStyle = col; c.lineWidth = 1; c.stroke();
+      c.fillStyle = a.sus >= 60 ? '#ffd0c8' : a.sus >= 25 ? '#ffe0b0' : '#eef1f6';
+    }
+    c.fillText(label, x, y - ph / 2 + 0.5);
   }
 
   private chiefZs(v: ViewState) {
@@ -1310,14 +1397,15 @@ export class Scene implements SceneAPI {
     const speed = lerp(1.4, 0.35, calm);
     const col = mixHex('#ff8a3a', '#7fb2ff', calm);
     const k = p.h / 100;
-    const hx = p.sx + p.a.facing * 30 * k, hy = p.sy - 58 * k;
+    // rise straight up from his head, which rests on the desk, and stay over him
+    const hx = p.sx + p.a.facing * 14 * k, hy = p.sy - 62 * k;
     c.save(); c.textAlign = 'center'; c.textBaseline = 'middle';
     for (let i = 0; i < 3; i++) {
       const ph = (v.t * speed + i / 3) % 1;
-      const size = (10 + ph * 16) * Math.max(0.6, this.cam.s);
+      const size = (9 + ph * 13) * Math.max(0.6, this.cam.s);
       c.font = `${size}px ${TITLE}`;
       c.globalAlpha = Math.sin(ph * Math.PI) * 0.95;
-      const x = hx + p.a.facing * ph * 34 * k + Math.sin(ph * 6 + i) * 6 * k, y = hy - ph * 60 * k;
+      const x = hx + p.a.facing * ph * 12 * k + Math.sin(ph * 6 + i) * 4 * k, y = hy - ph * 52 * k;
       c.lineWidth = 3; c.strokeStyle = 'rgba(5,8,16,0.85)'; c.strokeText('Z', x, y);
       c.fillStyle = col; c.fillText('Z', x, y);
     }
@@ -1394,6 +1482,8 @@ export class Scene implements SceneAPI {
     c.save();
     c.font = `600 15px ${SPEECH}`;
     const label = m.label;
+    // the hint prompt or the open dialog already says it: keep only the arrow then
+    const showLabel = !v.hint && !v.actors.some(q => q.selected) && !!label;
     const tw = this.tw(`600 15px ${SPEECH}`, label);
     if (inside) {
       const bob = Math.sin(t * 4) * 6;
@@ -1402,9 +1492,11 @@ export class Scene implements SceneAPI {
       c.fillStyle = RADIO; c.strokeStyle = '#04140a'; c.lineWidth = 2;
       c.beginPath(); c.moveTo(x, ay + 18); c.lineTo(x - 13, ay + 2); c.lineTo(x - 5, ay + 2); c.lineTo(x - 5, ay - 10); c.lineTo(x + 5, ay - 10); c.lineTo(x + 5, ay + 2); c.lineTo(x + 13, ay + 2); c.closePath();
       c.fill(); c.stroke();
-      const bx = clamp(x - tw / 2 - 10, 6, this.W - tw - 26);
-      c.beginPath(); c.roundRect(bx, ay - 38, tw + 20, 24, 4); c.fillStyle = 'rgba(4,20,10,0.9)'; c.fill(); c.strokeStyle = RADIO; c.lineWidth = 1.4; c.stroke();
-      c.fillStyle = RADIO; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(label, bx + 10, ay - 25.5);
+      if (showLabel) {
+        const bx = clamp(x - tw / 2 - 10, 6, this.W - tw - 26);
+        c.beginPath(); c.roundRect(bx, ay - 38, tw + 20, 24, 4); c.fillStyle = 'rgba(4,20,10,0.9)'; c.fill(); c.strokeStyle = RADIO; c.lineWidth = 1.4; c.stroke();
+        c.fillStyle = RADIO; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(label, bx + 10, ay - 25.5);
+      }
     } else {
       const cx = this.W / 2, cy = this.H / 2;
       const ang = Math.atan2(y - cy, x - cx);
@@ -1415,9 +1507,11 @@ export class Scene implements SceneAPI {
       c.fillStyle = RADIO; c.strokeStyle = '#04140a'; c.lineWidth = 2;
       c.beginPath(); c.moveTo(18, 0); c.lineTo(-6, -13); c.lineTo(-2, 0); c.lineTo(-6, 13); c.closePath(); c.fill(); c.stroke();
       c.restore();
-      const lx = clamp(-tw / 2 - 10 - Math.cos(ang) * 40, -ex + 6, this.W - ex - tw - 26), ly = -Math.sin(ang) * 34 - 12;
-      c.beginPath(); c.roundRect(lx, ly, tw + 20, 24, 4); c.fillStyle = 'rgba(4,20,10,0.9)'; c.fill(); c.strokeStyle = RADIO; c.lineWidth = 1.4; c.stroke();
-      c.fillStyle = RADIO; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(label, lx + 10, ly + 12.5);
+      if (showLabel) {
+        const lx = clamp(-tw / 2 - 10 - Math.cos(ang) * 40, -ex + 6, this.W - ex - tw - 26), ly = -Math.sin(ang) * 34 - 12;
+        c.beginPath(); c.roundRect(lx, ly, tw + 20, 24, 4); c.fillStyle = 'rgba(4,20,10,0.9)'; c.fill(); c.strokeStyle = RADIO; c.lineWidth = 1.4; c.stroke();
+        c.fillStyle = RADIO; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(label, lx + 10, ly + 12.5);
+      }
     }
     c.restore();
   }
@@ -1506,12 +1600,17 @@ export class Scene implements SceneAPI {
     const lay: L[] = [];
     const maxW = Math.min(300, this.W * 0.3);
     const byActor = new Map<string, BubbleView[]>();
-    for (const b of v.bubbles) { if (b.age > b.life) continue; const arr = byActor.get(b.who) ?? []; arr.push(b); byActor.set(b.who, arr); }
+    // the guard you are talking to speaks in the dialog box, and so do you while you talk to him
+    const sel = v.actors.find(a => a.selected);
+    for (const b of v.bubbles) {
+      if (b.age > b.life) continue;
+      if (sel && (b.who === sel.id || b.who === 'you')) continue;
+      const arr = byActor.get(b.who) ?? []; arr.push(b); byActor.set(b.who, arr); }
     for (const [who, list] of byActor) {
       list.sort((a, b) => a.age - b.age); // newest first, nearest the head
       const p = this.placed.find(q => q.a.id === who);
       let ax: number, ay: number, off = false;
-      if (p) { ax = p.sx; ay = this.headTop(p) - (p.a.label ? 32 : 10); }
+      if (p) { ax = p.sx; ay = this.headTop(p) - 26; }
       else {
         const a = v.actors.find(q => q.id === who);
         if (a) { ax = this.sx(a.x * RW); ay = this.sy(footY(a.floor) - CH * 1.1); off = true; }
@@ -1533,6 +1632,7 @@ export class Scene implements SceneAPI {
       }
     }
     // keep apart and inside the canvas
+    const mini = !v.overview && !v.camera;
     lay.sort((a, b) => b.y - a.y);
     for (let i = 0; i < lay.length; i++) {
       const L = lay[i];
@@ -1541,9 +1641,21 @@ export class Scene implements SceneAPI {
         const o = lay[j];
         if (L.x < o.x + o.w + 4 && L.x + L.w + 4 > o.x && L.y < o.y + o.h + 4 && L.y + L.h + 4 > o.y) L.y = o.y - L.h - 6;
       }
-      L.y = clamp(L.y, 8, this.H - L.h - 8);
+      // never under the HUD (top 110 px) or the minimap (top right)
+      L.y = clamp(L.y, 110, Math.max(110, this.H - L.h - 8));
+      if (mini && L.x + L.w > this.W - 280 && L.y < 142) L.y = 142;
       L.tailX = clamp(L.ax, L.x + 12, L.x + L.w - 12);
     }
+    // a bubble pinned against the HUD line can land on another: push it down below
+    lay.sort((a, b) => a.y - b.y);
+    for (let i = 0; i < lay.length; i++) {
+      const L = lay[i];
+      for (let j = 0; j < i; j++) {
+        const o = lay[j];
+        if (L.x < o.x + o.w + 4 && L.x + L.w + 4 > o.x && L.y < o.y + o.h + 4 && L.y + L.h + 4 > o.y) L.y = o.y + o.h + 6;
+      }
+    }
+    lay.sort((a, b) => b.y - a.y);
     for (const L of lay.reverse()) this.drawBubble(L);
   }
 
@@ -1611,11 +1723,6 @@ export class Scene implements SceneAPI {
     c.strokeStyle = 'rgba(150,170,210,0.25)'; c.lineWidth = 1; c.stroke();
     c.font = `11px ${MONO}`; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillStyle = 'rgba(200,210,230,0.7)';
     c.fillText('TOWER', x0 + 10, y0 + 13);
-    const calm = clamp(v.chiefCalm, 0, 1);
-    const chiefTxt = v.chiefAwake ? 'CHIEF AWAKE' : calm < 0.35 ? 'CHIEF STIRRING' : 'CHIEF ASLEEP';
-    c.textAlign = 'right'; c.fillStyle = v.chiefAwake ? ALARM : calm < 0.35 ? '#ff8a3a' : '#7fb2ff';
-    if (v.chiefAwake && Math.sin(v.t * 8) < 0) c.fillStyle = '#ffd0d0';
-    c.fillText(chiefTxt, x0 + w - 10, y0 + 13);
     const gx = x0 + 10, gy = y0 + 26;
     const cellX = (x: number) => gx + x * (cw + gap);
     const cellY = (f: number) => gy + (3 - f) * (chh + gap);

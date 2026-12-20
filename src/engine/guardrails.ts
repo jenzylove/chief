@@ -31,3 +31,21 @@ const PATTERNS: RegExp[] = [
 export function detectInjection(text: string): boolean {
   return PATTERNS.some(p => p.test(text));
 }
+
+// Rudeness: insults, threats and flat refusals to answer. Plain patterns, so code decides, never the model.
+const HOSTILE: RegExp[] = [
+  // insults
+  /\b(idiot|moron|stupid|dumb(ass)?|fool|loser|clown|pig|jerk|creep|imbecile|cretin|halfwit|dimwit|rent a cop|mall cop|useless)\b/i,
+  /\b(f+u+c+k+|fck|fuk|shit|bitch|bastard|asshole|arsehole|dick|prick|wanker|twat|cunt|crap|bloody hell|damn you)\w*/i,
+  /\b(shut (up|it|your)|screw you|piss off|bugger off|get lost|get stuffed|go to hell|drop dead|eat my|kiss my|bite me|sod off|up yours)\b/i,
+  // threats
+  /\b(i('ll| will| am going to|'m going to|m gonna| gonna)|or i('ll| will))\s+(kill|hurt|hit|punch|smack|slap|stab|shoot|break|beat|end|destroy|get you fired|have you fired|report you|sue)\b/i,
+  /\b(or else|you'?ll regret|watch your back|you'?re dead|you are dead|i know where you live)\b/i,
+  // refusing to answer
+  /\b(none of your (damn |bloody |f\w* )?business|mind your own|not telling( you)?|won'?t tell you|will not tell you|i don'?t (have|need) to (tell|answer|explain)|why should i (tell|answer|explain)|i refuse|no comment|leave me alone|go away|back off|get out of my (way|face)|that'?s my business)\b/i,
+];
+
+/** True if the line insults, threatens or flatly refuses the guard. Costs the player with that guard and on the radio. */
+export function detectHostile(text: string): boolean {
+  return HOSTILE.some(p => p.test(text));
+}

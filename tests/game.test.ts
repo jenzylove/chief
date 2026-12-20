@@ -59,7 +59,7 @@ describe('a full run', () => {
     expect(m.state.looted).toBe(false);
     g = tick(m.state, g.world.vault.airAtSecond - g.t);
     expect(g.knowsCode).toBe(true);
-    expect(g.radio.find(l => l.kind === 'code')!.text).toContain(g.world.vault.code.split('').join('-'));
+    expect(g.radio.find(l => l.kind === 'code')!.text).toContain(g.world.vault.code.split('').join(' '));
     m = moveTo(g, VAULT_ROOM);
     expect(m.state.looted).toBe(false);
     const bad = openVault(m.state, '0000' === g.world.vault.code ? '1111' : '0000');
