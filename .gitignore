@@ -4,3 +4,4 @@ dist/
 !.env.example
 .vercel/
 *.log
+.scratch/
