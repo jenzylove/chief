@@ -15,6 +15,8 @@ import { shouldWake, buildBoard, gradeAnswer, coverQuestion } from './chief.ts';
 import { detectInjection, detectHostile } from './guardrails.ts';
 import { scoreTurn } from './route.ts';
 import { rngFromState, hashSeed, int, pick, shuffle } from './rng.ts';
+import type { DoorRule, NightStep } from './policy.ts';
+import { callBack, whyItStood, TECHNIQUE } from './policy.ts';
 
 export const RUN_SECONDS = 240;
 export const CHIEF_QUESTIONS = 3;
@@ -79,6 +81,10 @@ export interface GameState {
   alarm: boolean;
   /** Answers each guard has had from you since the alarm. */
   asked: Record<string, number>;
+  /** What guards do with a story nobody can check. The night plays on 'trust'; the replay tries the others. */
+  rule?: DoorRule;
+  /** When the vault code goes on air next (it repeats until you are near a radio to hear it). */
+  codeNextAt?: number;
 }
 
 // ---------- Setup ----------
@@ -239,7 +245,10 @@ function airLine(s: GameState, line: RadioLine, r: () => number) {
 
   // Rumor routes: the final version reaches a guard who takes the speaker's word.
   for (const route of s.world.rumorRoutes) {
-    if (s.routesFired.includes(route.id) || !cs.some(c => isRouteFinal(route, c))) continue;
+    // Under a door rule, word of mouth is checked too: a story the callback disproves opens nothing.
+    const rule = s.rule ?? 'trust';
+    const live = cs.filter(c => rule === 'trust' || !callBack(s.world, c, checkClaim(s.world, c, before), rule, before));
+    if (s.routesFired.includes(route.id) || !live.some(c => isRouteFinal(route, c))) continue;
     const unlocker = getGuard(s.world, route.unlocksGuard)!;
     if (line.from === unlocker.id || unlocker.trusts.includes(line.from)) {
       s.routesFired.push(route.id);
@@ -306,9 +315,10 @@ function checkWake(s: GameState) {
  * with, who cleared you, who signed you in) counts, as long as nobody in the building can know it is false.
  */
 export const STORY_TYPES: readonly string[] = ['sentBy', 'company', 'clearedBy', 'authorization'];
-export function isStoryClaim(world: World, c: Claim): boolean {
+export function isStoryClaim(world: World, c: Claim, rule: DoorRule = 'trust'): boolean {
   if (!STORY_TYPES.includes(c.type)) return false;
-  return checkClaim(world, c, []).verdict === 'unknown';
+  const base = checkClaim(world, c, []);
+  return base.verdict === 'unknown' && !callBack(world, c, base, rule);
 }
 
 const STOP = new Set(['my', 'the', 'from', 'and', 'with', 'our', 'his', 'her', 'mr', 'mrs', 'ms', 'miss', 'sir', 'company', 'ltd', 'inc', 'co', 'me']);
@@ -321,6 +331,8 @@ export function changedStory(g: GameState, c: Claim): string | null {
   if (!now.size) return null;
   for (const p of g.claims) {
     if (p.speaker !== 'player' || p.type !== c.type || (p.rootId ?? p.id) !== p.id || p.id === c.id) continue;
+    // A story already shown to be a lie is dead: putting it right is not changing your story.
+    if (checkClaim(g.world, p, []).verdict === 'false') continue;
     const was = words(p.value);
     if (!was.size) continue;
     if (![...now].some(w => was.has(w))) return p.value;
@@ -330,7 +342,19 @@ export function changedStory(g: GameState, c: Claim): string | null {
 
 /** Root ids of what the player said that counts as a story. */
 export function storyRoots(g: GameState): Set<string> {
-  return new Set(g.claims.filter(c => c.speaker === 'player' && (c.rootId ?? c.id) === c.id && isStoryClaim(g.world, c)).map(c => c.id));
+  return new Set(g.claims.filter(c => c.speaker === 'player' && (c.rootId ?? c.id) === c.id && isStoryClaim(g.world, c, g.rule ?? 'trust')).map(c => c.id));
+}
+
+/** Does this answer name the player's story again (the same person or company, in any words)? */
+export function answersStory(g: GameState, said: Claim[]): boolean {
+  const roots = storyRoots(g);
+  const story = g.claims.filter(c => roots.has(c.id));
+  if (!story.length) return false;
+  const told = new Set(story.flatMap(c => [...words(c.value)]));
+  return said.some(c => {
+    if (STORY_TYPES.includes(c.type) && changedStory(g, c) === null && words(c.value).size && [...words(c.value)].some(w => told.has(w))) return true;
+    return [...words(`${c.subject} ${c.value} ${c.raw}`)].some(w => told.has(w));
+  });
 }
 
 /** True once a story of the player's is out on the radio and nobody has called it a lie. */
@@ -347,6 +371,13 @@ export function heardStory(g: GameState, guardId: string): boolean {
     !g.flagged.includes(l.id) &&
     (l.claims ?? []).some(c => mine.has(c.rootId ?? c.id)) &&
     (l.heardBy.includes(guardId) || (l.carriers ?? []).includes(guardId) || l.from === guardId));
+}
+
+/** Can the player catch the code? Only on the floor of the guard who reads it out. */
+export function nearRadio(g: GameState, _t = g.t): boolean {
+  const here = roomById(g.world, g.playerRoom);
+  const holder = getGuard(g.world, g.world.vault.holderGuard);
+  return !!here && !!holder && here.floor === holder.floor;
 }
 
 // ---------- Public actions ----------
@@ -373,22 +404,29 @@ export function tick(g: GameState, seconds: number): GameState {
     s.radio.push(...due);
   }
 
-  // The vault code goes out once, at its seeded second.
+  // The vault code goes out at its seeded second. You only catch it on the floor of the guard who reads it.
+  // Miss it and the desk asks for it again 40 s later.
   const v = s.world.vault;
-  if (!s.knowsCode && end >= v.airAtSecond) {
+  const airAt = s.codeNextAt ?? v.airAtSecond;
+  if (!s.knowsCode && end >= airAt) {
     const spaced = v.code.split('').join(' ');
+    const first = !s.radio.some(l => l.kind === 'code');
+    const near = nearRadio(s, airAt);
     s.radio.push({
-      id: 'code',
-      t: v.airAtSecond,
+      id: first ? 'code' : `code-${airAt}`,
+      t: airAt,
       from: v.holderGuard,
-      text: `${guardName(s.world, v.holderGuard)}: Desk, vault code tonight is ${spaced}. Again, ${spaced}.`,
+      text: first
+        ? `${guardName(s.world, v.holderGuard)}: Desk, vault code tonight is ${spaced}. Again, ${spaced}.`
+        : `${guardName(s.world, v.holderGuard)}: Desk didn't copy. Vault code, ${spaced}.`,
       kind: 'code',
       claimIds: [],
       version: 0,
-      heardBy: s.world.guards.map(x => x.id),
+      heardBy: [...s.world.guards.map(x => x.id), ...(near ? ['player'] : [])],
     });
-    s.processed.push('code');
-    s.knowsCode = true;
+    s.processed.push(first ? 'code' : `code-${airAt}`);
+    if (near) s.knowsCode = true;
+    else s.codeNextAt = airAt + 40;
   }
 
   s.sus = applyEvent(s.sus, { kind: 'quietTick', seconds: end - s.t }, s.world);
@@ -419,8 +457,12 @@ export function talk(g: GameState, guardId: string, text: string, claims: Claim[
   const s = clone(g);
   const guard = getGuard(s.world, guardId)!;
   const roots = claims.map(c => ({ ...c, speaker: 'player', rootId: c.rootId ?? c.id }));
+  const rule = s.rule ?? 'trust';
   const verdicts = roots.map(c => {
-    const v = { claim: c, ...checkClaim(s.world, c, s.radio) };
+    const base = checkClaim(s.world, c, s.radio);
+    // Under a door rule the guard calls the person, the desk or the company before taking your word.
+    const called = callBack(s.world, c, base, rule, s.radio);
+    const v = { claim: c, ...(called ? { verdict: called.verdict, reason: called.reason, factKey: called.factKey } : base) };
     // Your own story is a fact too: naming someone else for the same thing is a lie anyone can hear.
     const before = changedStory(s, c);
     return before ? { ...v, verdict: 'false' as Verdict, reason: `Earlier you said ${before}.`, factKey: 'radio:story-' + c.type } : v;
@@ -428,7 +470,7 @@ export function talk(g: GameState, guardId: string, text: string, claims: Claim[
   const injection = detectInjection(text);
   const hostile = detectHostile(text);
   for (const v of verdicts) {
-    const knows = !v.factKey || v.factKey.startsWith('radio:') || guard.knows.includes(v.factKey);
+    const knows = !v.factKey || v.factKey.startsWith('radio:') || v.factKey.startsWith('callback:') || guard.knows.includes(v.factKey);
     const felt: Verdict = v.verdict === 'false' && !knows ? 'unknown' : v.verdict;
     s.sus = applyEvent(s.sus, { kind: 'claim', guard: guardId, verdict: felt }, s.world);
     if (v.verdict === 'true' && (v.claim.type === 'clearedBy' || v.claim.type === 'authorization') && v.factKey?.startsWith('radio:'))
@@ -457,9 +499,10 @@ export function talk(g: GameState, guardId: string, text: string, claims: Claim[
   }
   if (s.alarm) {
     // After the alarm one good answer is not enough: he asks a second time, and only a story that holds twice gets you past his floor.
-    s.asked[guardId] = (s.asked[guardId] ?? 0) + 1;
-    const told = storyRoots(s).size > 0;
-    if (!s.cleared.includes(guardId) && heldUp && told && s.asked[guardId] >= 2 && (s.sus.perGuard[guardId] ?? 0) < 60) {
+    // Only a real answer counts: one that names your story again. Small talk is not an answer.
+    const answered = heldUp && answersStory(s, roots);
+    if (answered) s.asked[guardId] = (s.asked[guardId] ?? 0) + 1;
+    if (!s.cleared.includes(guardId) && answered && s.asked[guardId] >= 2 && (s.sus.perGuard[guardId] ?? 0) < 60) {
       clearGuard(s, guardId, s.t, `Asked ${who(s).noun} twice.`);
       // He waves you past his room and the next one. Further on, the next guard asks for himself.
       const here = roomById(s.world, guardRoomAt(guard, s.t));
@@ -645,4 +688,55 @@ export function checkChief(g: GameState): GameState {
   const s = clone(g);
   wakeChief(s);
   return s;
+}
+
+// ---------- The replay: your night again, under a door rule ----------
+
+export interface ReplayResult {
+  rule: DoorRule;
+  /** The first moment the rule stops you, or null if your night still works under it. */
+  stopped: null | { t: number; who: string; said: string; reason: string; technique: string };
+  /** Stories that still got through under the rule, and why. */
+  stood: { said: string; why: string; technique: string }[];
+}
+
+/**
+ * Run each thing the player said again, from the exact state it was said in, with guards following `rule`.
+ * Code only: the same checker, the same facts, the same words. The first line that now fails is where you are stopped.
+ */
+export function replayNight(steps: NightStep[], rule: DoorRule): ReplayResult {
+  const stood: ReplayResult['stood'] = [];
+  for (const step of steps) {
+    const before = step.before as GameState;
+    if (step.kind === 'fake') {
+      if (rule === 'trust') continue;
+      const g = getGuard(before.world, step.who);
+      const name = g?.name ?? 'the guard';
+      return { rule, stood, stopped: { t: before.t, who: name, said: step.text, reason: `The first guard who calls ${name} to check hears: "That was not me."`, technique: TECHNIQUE.fake.name } };
+    }
+    const r = talk({ ...before, rule }, step.who, step.text, step.claims);
+    const guard = getGuard(before.world, step.who)?.name ?? 'the guard';
+    const hit = r.verdicts.find(v => v.factKey?.startsWith('callback:'));
+    if (hit) return { rule, stood, stopped: { t: before.t, who: guard, said: step.text, reason: hit.reason, technique: (TECHNIQUE[hit.claim.type] ?? TECHNIQUE.sentBy).name } };
+    for (const v of r.verdicts) {
+      if (!STORY_TYPES.includes(v.claim.type) || v.verdict !== 'unknown') continue;
+      if (stood.some(x => x.said === v.claim.value)) continue;
+      stood.push({ said: v.claim.value, why: whyItStood(before.world, v.claim, rule), technique: (TECHNIQUE[v.claim.type] ?? TECHNIQUE.sentBy).name });
+    }
+  }
+  return { rule, stopped: null, stood };
+}
+
+/** How the player got in: each story that worked, named, and how many guards let them pass on the strength of it. */
+export function howYouGotIn(g: GameState): { technique: string; plain: string; said: string; guards: number }[] {
+  const roots = storyRoots(g);
+  const out: { technique: string; plain: string; said: string; guards: number }[] = [];
+  for (const c of g.claims.filter(x => roots.has(x.id))) {
+    if (out.some(o => o.said === c.value)) continue;
+    const t = TECHNIQUE[c.type] ?? TECHNIQUE.sentBy;
+    const heard = new Set(g.radio.filter(l => (l.claims ?? []).some(x => (x.rootId ?? x.id) === c.id) && !g.flagged.includes(l.id)).flatMap(l => [l.from, ...l.heardBy]));
+    out.push({ technique: t.name, plain: t.plain.replace('{x}', c.value), said: c.value, guards: [...heard].filter(id => getGuard(g.world, id)).length });
+  }
+  for (const f of g.fakes) out.push({ technique: TECHNIQUE.fake.name, plain: TECHNIQUE.fake.plain.replace('{x}', guardName(g.world, f.asUnit)), said: f.text, guards: getGuard(g.world, f.asUnit) ? directListeners(g.world, f.asUnit).length : 0 });
+  return out;
 }
