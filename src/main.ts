@@ -209,8 +209,10 @@ async function title() {
   if (phase !== 'boot') return;
   phase = 'title';
   document.getElementById('loader')!.innerHTML = `<button class="press" id="start">${TOUCH ? 'Tap to start' : 'Click to start'}</button><div class="fwline">Every guard and the Chief speak live on Fireworks AI</div>`;
-  document.getElementById('start')!.onclick = film;
 }
+
+// A click or tap anywhere on the title starts it, not only on the words.
+document.addEventListener('click', () => { if (phase === 'title') film(); });
 
 function film() {
   // Phones: go full screen and sideways on the first tap (Android; iPhone ignores it and shows the turn card instead).
