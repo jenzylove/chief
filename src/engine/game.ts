@@ -217,6 +217,18 @@ function checkWake(s: GameState) {
   if (!s.chief.awake && !s.outcome && shouldWake(s.sus)) wakeChief(s);
 }
 
+// ---------- The player's story on the radio ----------
+
+/** True if a version of something the player said has reached this guard on the radio and nobody has called it a lie. */
+export function heardStory(g: GameState, guardId: string): boolean {
+  const mine = new Set(g.claims.filter(c => c.speaker === 'player').map(c => c.rootId ?? c.id));
+  return g.radio.some(l =>
+    (l.kind === 'relay' || l.kind === 'fake') &&
+    !g.flagged.includes(l.id) &&
+    (l.claims ?? []).some(c => mine.has(c.rootId ?? c.id) || mine.has(c.id)) &&
+    (l.heardBy.includes(guardId) || (l.carriers ?? []).includes(guardId) || l.from === guardId));
+}
+
 // ---------- Public actions ----------
 
 /** Advance the run: radio relays, quiet cooling, vault code air time, Chief wake, timeout at 240. */
@@ -300,6 +312,11 @@ export function talk(g: GameState, guardId: string, text: string, claims: Claim[
   s.claims.push(...roots);
   const report = verdicts.filter(v => v.verdict !== 'true').map(v => v.claim);
   if (report.length) s.radio.push(reportOnAir(s.world, guard, report, s.t));
+  // A guard who has already heard good things about you lets you through, if nothing you just said is a lie.
+  if (!s.cleared.includes(guardId) && !injection && verdicts.every(v => v.verdict !== 'false') &&
+      (s.sus.perGuard[guardId] ?? 0) < 60 && heardStory(s, guardId)) {
+    clearGuard(s, guardId, s.t, 'Yeah, I heard about you on the radio.');
+  }
   const turn = scoreTurn(text, roots, verdicts.map(v => v.verdict));
   checkWake(s);
   return { state: s, verdicts, injection, turn };
@@ -323,15 +340,28 @@ export function moveTo(g: GameState, roomId: string): { state: GameState; notice
   }
   s.playerRoom = roomId;
   let reason = noticedBy.length ? `Seen by ${noticedBy.map(unitLabel).join(', ')}.` : '';
-  if (roomId === VAULT_ROOM) {
-    if (s.knowsCode) {
-      s.looted = true;
-      reason = 'The code works. The vault is open. Now get out through the lobby.';
-    } else reason = 'The vault keypad wants a code. Listen to the radio.';
-  }
+  if (roomId === VAULT_ROOM && !s.looted) reason = 'The vault keypad wants a four digit code.';
   if (roomId === 'f1-lobby' && s.looted) s.outcome = 'win';
   checkWake(s);
   return { state: s, noticedBy, blocked: false, reason };
+}
+
+/** Type a code into the vault keypad. The player must be in the vault. A wrong code beeps and floor 3 hears it. */
+export function openVault(g: GameState, code: string): { state: GameState; ok: boolean; reason: string } {
+  if (g.outcome) return { state: g, ok: false, reason: '' };
+  if (g.playerRoom !== VAULT_ROOM) return { state: g, ok: false, reason: 'You need to be at the vault.' };
+  if (g.looted) return { state: g, ok: true, reason: 'The vault is already open.' };
+  const s = clone(g);
+  if (code.replace(/\D/g, '') === s.world.vault.code) {
+    s.looted = true;
+    return { state: s, ok: true, reason: 'The vault is open. Now walk out through the lobby.' };
+  }
+  const floor3 = s.world.guards.filter(x => x.floor === 3);
+  for (const x of floor3) s.sus = applyEvent(s.sus, { kind: 'seenRestricted', guard: x.id }, s.world);
+  const near = floor3[0];
+  if (near) s.radio.push(chatter(s.world, near.id, s.t, 'Did the vault keypad just beep? Somebody check floor 3.', `beep-${s.t}-${s.radio.length}`));
+  checkWake(s);
+  return { state: s, ok: false, reason: 'Wrong code. The keypad beeped and floor 3 heard it.' };
 }
 
 /** Send a fake radio call as another unit. One per floor, based on the player's floor. Logged for the Chief. */

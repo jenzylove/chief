@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   newGame, tick, talk, moveTo, sendFake, answerChief, guardsInRoom, currentQuestion, reportOnAir, lieChain, guardDisplayName,
-  getGuard, makeWorld, VAULT_ROOM, type GameState,
+  getGuard, makeWorld, VAULT_ROOM, openVault, heardStory, type GameState,
 } from '../src/engine/index.ts';
 import { claim, SEED, SEEDS } from './helpers.ts';
 
@@ -61,8 +61,13 @@ describe('a full run', () => {
     expect(g.knowsCode).toBe(true);
     expect(g.radio.find(l => l.kind === 'code')!.text).toContain(g.world.vault.code.split('').join('-'));
     m = moveTo(g, VAULT_ROOM);
-    expect(m.state.looted).toBe(true);
-    m = moveTo(m.state, 'f1-lobby');
+    expect(m.state.looted).toBe(false);
+    const bad = openVault(m.state, '0000' === g.world.vault.code ? '1111' : '0000');
+    expect(bad.ok).toBe(false);
+    const open = openVault(m.state, g.world.vault.code);
+    expect(open.ok).toBe(true);
+    expect(open.state.looted).toBe(true);
+    m = moveTo(open.state, 'f1-lobby');
     expect(m.state.outcome).toBe('win');
   });
   it('the vault door guard blocks an uncleared player and notices', () => {
@@ -144,5 +149,28 @@ describe('fake calls', () => {
     const r = talk(g, other.id, `${guardDisplayName(target)} cleared me`, [claim('clearedBy', `Unit ${target.unit}`)]);
     expect(r.verdicts[0].verdict).toBe('true');
     expect(r.state.cleared).toContain(other.id);
+  });
+});
+
+describe('the story on the radio', () => {
+  it('a guard who heard the story clears you when you talk to him truthfully', () => {
+    let g = plantRoute(newGame(SEED, 'cleaner'), 1);
+    g = tick(g, 30);
+    const listener = g.world.guards.find(x => !g.cleared.includes(x.id) && heardStory(g, x.id));
+    expect(listener).toBeTruthy();
+    const r = talk(g, listener!.id, 'Hi, just doing my rounds.', []);
+    expect(r.state.cleared).toContain(listener!.id);
+  });
+  it('a guard who never heard the story does not clear you for small talk', () => {
+    const g = newGame(SEED, 'cleaner');
+    const id = g.world.guards[0].id;
+    expect(heardStory(g, id)).toBe(false);
+    expect(talk(g, id, 'Hi there.', []).state.cleared).not.toContain(id);
+  });
+  it('a wrong keypad code raises floor 3 suspicion', () => {
+    const g = { ...newGame(SEED, 'cleaner'), playerRoom: VAULT_ROOM };
+    const r = openVault(g, g.world.vault.code === '0000' ? '1111' : '0000');
+    const f3 = g.world.guards.filter(x => x.floor === 3).map(x => x.id);
+    expect(f3.every(id => r.state.sus.perGuard[id] > g.sus.perGuard[id])).toBe(true);
   });
 });
