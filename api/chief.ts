@@ -1,6 +1,6 @@
-// The Chief: always the strongest model. He phrases questions from contradictions code already found,
+// The Chief: GLM 5.3 with reasoning on, a bigger model than the guards'. He phrases questions from contradictions code already found,
 // and reacts to answers code already graded. He never decides pass or fail.
-import { chat, json, allow, clip, noDashes, MODELS } from './_llm.ts';
+import { chat, json, allowReq, clip, noDashes, MODELS } from './_llm.ts';
 
 /** The rooms of the tower. He never mentions any other place (no gate, no car park). */
 const PLACES = 'the lobby, the security desk, the halls, the mail room, the elevator, the break room, the server room, the open office, the supply closet, his own office, the vault, the archive and the stairwell';
@@ -26,7 +26,7 @@ export function tidy(text: string): string {
 
 export async function POST(req: Request): Promise<Response> {
   const b: any = await req.json().catch(() => ({}));
-  if (!allow(clip(b.session, 64) || 'anon')) return json({ error: 'Too many requests. Wait a moment.' }, 429);
+  if (!allowReq(req, b.session)) return json({ error: 'Too many requests. Wait a moment.' }, 429);
   const mode = b.mode === 'react' ? 'react' : 'ask';
   const item = clip(b.contradiction, 300);
   const evidence: string[] = words(b.evidence, 4, 160);

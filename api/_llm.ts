@@ -4,7 +4,7 @@ const URL = 'https://api.fireworks.ai/inference/v1/chat/completions';
 export const MODELS = {
   auto: 'auto', // Nexus Auto picks the model per turn
   fast: 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
-  // Sharp turns: same ultrafast model with reasoning switched on. Measured Dec 20: 0.8 s, $0.0003 a turn.
+  // Sharp turns: same ultrafast model with reasoning switched on. Measured live Dec 20: 0.5 to 0.9 s, $0.0005 to $0.0009 a turn.
   // (kimi k3.1 pro ultrafast cost $0.0083 on the same turn, more than the Opus baseline, so it was dropped.)
   sharp: 'accounts/fireworks/routers/deepseek-v4p1-flash-1214-ultrafast',
   // The Chief: the bigger GLM 5.3 (not flash), reasoning on. Measured: 1.0 s, $0.0007 a question.
@@ -67,6 +67,12 @@ export function allow(session: string, perMinute = 90): boolean {
   arr.push(now);
   hits.set(session, arr);
   return arr.length <= perMinute;
+}
+
+/** Per session and per network address, so a client that makes up a new session id each call is still capped. */
+export function allowReq(req: Request, session: unknown): boolean {
+  const ip = (req.headers.get('x-forwarded-for') ?? '').split(',')[0].trim() || 'unknown';
+  return allow('ip:' + ip, 150) && allow('s:' + (clip(session, 64) || 'anon'), 90);
 }
 
 export function json(data: unknown, status = 200): Response {
