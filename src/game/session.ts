@@ -47,6 +47,7 @@ export async function playerTurn(g: E.GameState, guardId: string, line: string):
   const gv = await post('/api/guard', {
     tier: res.turn.tier, line, injection: res.injection, hostile: res.hostile, suspicion: Math.round(res.state.sus.perGuard[guardId] ?? 0), heard,
     cleared: res.state.cleared.includes(guardId),
+    door: guardId === g.world.facts['vault:door'],
     verdict,
     guard: { display: guard.name, trait: `${guard.woman ? 'a woman, ' : 'a man, '}${guard.trait}`, secret: guard.deep ? guard.secret : undefined },
     verdicts: res.verdicts.map((v, i) => ({ said: v.claim.value, verdict: felt[i], reason: felt[i] === 'false' ? v.reason : '' })),

@@ -288,11 +288,12 @@ function checkWake(s: GameState) {
 // ---------- The player's story on the radio ----------
 
 /**
- * Is this something the player said a story that can spread? It has to be the kind a rumor route
- * starts from (who sent you, who you are with, who cleared you) and nobody in the building can know it is false.
+ * Is this something the player said a story that can spread? Any cover story (who sent you, who you are
+ * with, who cleared you, who signed you in) counts, as long as nobody in the building can know it is false.
  */
+export const STORY_TYPES: readonly string[] = ['sentBy', 'company', 'clearedBy', 'authorization'];
 export function isStoryClaim(world: World, c: Claim): boolean {
-  if (!world.rumorRoutes.some(r => r.seedClaimType === c.type)) return false;
+  if (!STORY_TYPES.includes(c.type)) return false;
   return checkClaim(world, c, []).verdict === 'unknown';
 }
 
@@ -457,7 +458,7 @@ export function moveTo(g: GameState, roomId: string): { state: GameState; notice
   const door = roomId === VAULT_ROOM ? here.find(x => x.id === s.world.facts['vault:door']) : undefined;
   if (door) {
     checkWake(s);
-    return { state: s, noticedBy, blocked: true, reason: `${door.name} is on the vault door. Talk him into clearing you, or get someone he trusts to vouch.` };
+    return { state: s, noticedBy, blocked: true, reason: `${door.name} is on the vault door. Tell ${pronouns(door).him} who sent you, who vouched for you, or which company you are with.` };
   }
   s.playerRoom = roomId;
   let reason = noticedBy.length ? `${andList(noticedBy.map(id => guardName(s.world, id)))} saw you.` : '';

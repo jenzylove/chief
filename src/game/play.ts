@@ -191,22 +191,21 @@ export class Play {
   }
   atVaultKeypad(): boolean { return this.g.playerRoom === E.VAULT_ROOM && this.you.floor === 3; }
   doorGuard(): string { return this.g.world.facts['vault:door']; }
-  /** Your story is out: a route kind of story nobody can check, on the radio and not called a lie. */
+  /** Your story is out: a cover story nobody can check, on the radio and not called a lie. */
   storyOnAir(): boolean { return E.storyOnAir(this.g); }
 
   objectives(): Objective[] {
     const g = this.g, door = this.doorGuard();
     const dg = E.getGuard(g.world, door)!;
-    const p = E.pronouns(dg);
     const inVault = this.inVaultRoom();
     const vx = E.roomById(g.world, E.VAULT_ROOM)!.x + 0.5;
     const goVault = this.you.floor === 3 ? `Go into the vault, ${this.you.x < vx ? 'to your right' : 'to your left'} on this floor.` : 'Go to the vault on the third floor. The stairs are on the right.';
     const air = E.clockAt(g.world.vault.airAtSecond);
     return [
       { text: 'Talk to a guard and tell them who you are.', done: g.heldUp > 0 },
-      { text: 'Plant a story. Tell a guard something nobody in the building could know is false.', done: this.storyOnAir() },
+      { text: 'Plant a story. Tell a guard who sent you, who cleared you, or which company you are with. Use a name nobody here would know.', done: this.storyOnAir() },
       { text: inVault ? `Wait here for the vault code on the radio. Around ${air} left.` : `Catch the vault code on the radio (around ${air} left).`, done: g.knowsCode },
-      { text: g.knowsCode && this.you.floor !== 3 ? goVault : `Get past ${dg.name} at the vault door. ${p.he[0].toUpperCase() + p.he.slice(1)} has to hear your story first.`, done: g.cleared.includes(door) || g.looted || inVault },
+      { text: g.knowsCode && this.you.floor !== 3 ? goVault : `Get past ${dg.name} at the vault door. Tell ${dg.name.split(' ')[0]} your story too.`, done: g.cleared.includes(door) || g.looted || inVault },
       { text: inVault ? 'Open the vault. Press E at the keypad.' : goVault, done: g.looted },
       { text: 'Walk out through the lobby.', done: g.outcome === 'win' },
     ];
@@ -459,7 +458,7 @@ export class Play {
         const blocker = E.guardsInRoom(this.g, to.id).find(x => x.id === this.doorGuard() && !this.g.cleared.includes(x.id));
         this.g = r.state;
         // He always faces you at the door, so the way is never shut without a word.
-        if (blocker && !this.convo) this.openConvo(blocker.id, true, 'Vault is closed tonight. Who cleared you to be up here?');
+        if (blocker && !this.convo) this.openConvo(blocker.id, true, 'Vault is closed tonight. Who sent you up here?');
         this.onEvent('blocked');
         return;
       }

@@ -1,7 +1,7 @@
 // Voices one guard line. Code has already decided the facts, the verdicts and the tier.
 // The model only reacts in character to code's verdict; it never decides anything.
 // easy -> fast open model, reasoning off. sharp -> same model with reasoning on.
-import { chat, json, allow, clip, noDashes, MODELS } from './_llm.ts';
+import { chat, json, allowReq, clip, noDashes, MODELS } from './_llm.ts';
 
 /** Words that say the game's machinery out loud, or ask for things the player cannot show. */
 export const BANNED =
@@ -11,6 +11,7 @@ export const BANNED =
 const FALLBACK: Record<string, string[]> = {
   true: ['Right. Go on, then.', 'Fair enough. Mind how you go.', 'Yeah, alright. Carry on.'],
   unknown: ['Huh. Alright, if you say so.', 'Sounds about right. Go on, but I am watching.', 'Fine. Don\'t make me regret it.'],
+  door: ['Maybe so, but this door stays shut. Who sent you up here?', 'Not good enough. Nobody told me about you. Who are you with?'],
   false: ['No. That is not true and you know it.', 'Nice try. That is wrong.', 'Stop right there. That is not how it is.'],
   none: ['Uh huh. Go on.', 'Right. Keep moving.', 'Long night. Go on.'],
   hostile: ['Watch your mouth. I am telling the others about you.', 'Talk to me like that again and see what happens.'],
@@ -28,7 +29,7 @@ export function cleanOrNull(text: string): string | null {
 
 export async function POST(req: Request): Promise<Response> {
   const b: any = await req.json().catch(() => ({}));
-  if (!allow(clip(b.session, 64) || 'anon')) return json({ error: 'Too many requests. Wait a moment.' }, 429);
+  if (!allowReq(req, b.session)) return json({ error: 'Too many requests. Wait a moment.' }, 429);
   const sharp = b.tier === 'sharp';
   const g = b.guard ?? {};
   const verdict: string = ['true', 'false', 'unknown', 'none'].includes(b.verdict) ? b.verdict : 'none';
@@ -51,6 +52,7 @@ export async function POST(req: Request): Promise<Response> {
     `Someone you do not know is standing in front of you and just spoke to you.`,
     `How to react: ${tone}`,
     b.cleared ? 'You have heard good things about them, so you let them pass.' : '',
+    b.door && !b.cleared && !b.hostile ? 'You stand on the vault door. You are NOT letting them in yet. Say so plainly, and ask who sent them or who they are with.' : '',
     sharp && verdict !== 'false' && !b.hostile ? 'Their story is a bit much. Ask one short, pointed question about what they just said.' : '',
     'Rules for your reply:',
     '1. One or two short sentences, at most 22 words. Plain, everyday spoken words, like a real tired night guard.',
@@ -79,7 +81,7 @@ export async function POST(req: Request): Promise<Response> {
       text = cleanOrNull(r.text);
     }
     if (!text) {
-      const pool = FALLBACK[b.hostile ? 'hostile' : verdict] ?? FALLBACK.none;
+      const pool = FALLBACK[b.hostile ? 'hostile' : b.door && !b.cleared && verdict !== 'false' ? 'door' : verdict] ?? FALLBACK.none;
       text = pool[Math.floor(Math.random() * pool.length)];
     }
     return json({ text: clip(text, 200), t: r.t, tier: sharp ? 'sharp' : 'easy' });

@@ -81,7 +81,7 @@ const ease = (k: number) => k * k * (3 - 2 * k);
 const RULES: { h: string; p: string; cam: { x: number; floor: number; span: number }; red?: boolean }[] = [
   { h: 'The job', p: 'Get into the vault on the top floor of Meridian Tower and walk out before morning. Nobody knows who you are, so you talk your way in.', cam: { x: 2.5, floor: 2.3, span: 3.4 } },
   { h: 'The guards', p: 'They stop you and ask who you are. Type your answer. Lies about tonight get caught, so stick to what you know.', cam: { x: 1.5, floor: 1, span: 1.6 } },
-  { h: 'The radio', p: "Tell one guard a story nobody can check. It goes out on the radio, and guards who hear it let you pass.", cam: { x: 2.0, floor: 2, span: 1.9 } },
+  { h: 'The radio', p: "Tell a guard who sent you, who cleared you, or which company you are with, using a name nobody here would know. It goes out on the radio, and guards who hear it let you pass.", cam: { x: 2.0, floor: 2, span: 1.9 } },
   { h: 'The vault', p: 'The code is read out once, with about {AIR} left on the clock. Catch it, reach the vault on floor 3, ' + (TOUCH ? 'tap Use and type it' : 'press E and type it') + '. Then walk out the lobby.', cam: { x: 2.5, floor: 3, span: 1.4 }, red: true },
   { h: 'The Chief', p: 'Make the tower suspicious and he wakes up. Then you answer to him.', cam: { x: 1.45, floor: 3, span: 1.1 }, red: true },
 ];
@@ -435,7 +435,9 @@ async function say(text: string) {
     const wasCleared = before.includes(guardId), nowCleared = play.g.cleared.includes(guardId);
     const caught = r.verdicts.some(v => v.verdict === 'false');
     lastMs = r.ms;
-    lastSay = { who: E.guardDisplayName(guard), text: r.reply, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
+    const atDoor = guardId === play.doorGuard() && !nowCleared;
+    lastSay = { who: E.guardDisplayName(guard), text: r.reply, meta: nowCleared && !wasCleared ? `${he} lets you through.` : caught ? `${he} knows that isn't true.` : atDoor ? `${he} still won't open the vault.` : r.tier === 'sharp' ? `${he} is watching you closely now.` : '' };
+    if (atDoor && !caught) play.notice = `${guard.name} wants a story first. Say who sent you, who vouched for you, or which company you are with.`;
     if (play.g.chief.awake) wakeUp();
   } catch (e) {
     err = (e as Error).message;
@@ -744,8 +746,8 @@ function end() {
   const neverWoke = g.chief.wakes === 0;
   play.clearBubbles();
   const head = o === 'win' ? (neverWoke ? 'Clean job. He never woke up.' : 'You got out. Just.') : o === 'caught' ? 'Lockdown. The Chief has you.' : 'Daylight. The day shift is here.';
-  // only a story counts: a rude line passed on as a warning is not your story spreading
-  const roots = E.storyRoots(g);
+  // anything you said that went out on air counts; a rude line passed on as a warning carries no claim of yours
+  const roots = new Set(g.claims.filter(c => c.speaker === 'player' && (c.rootId ?? c.id) === c.id).map(c => c.id));
   const longest = Math.max(0, ...[...roots].map(id => E.lieChain(g.radio, id).filter(h => !g.flagged.includes(h.lineId)).length));
   const left = Math.max(0, E.RUN_SECONDS - g.t);
   const models = Object.entries(meter.byModel()).map(([m, n]) => `${prettyModel(m)}: ${n}`).join(' · ');
