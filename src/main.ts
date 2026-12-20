@@ -76,7 +76,7 @@ const FILM_END = FILM[FILM.length - 1].at;
 const ease = (k: number) => k * k * (3 - 2 * k);
 
 const RULES: { h: string; p: string; cam: { x: number; floor: number; span: number }; red?: boolean }[] = [
-  { h: 'You', p: "A stranger inside Meridian Tower at 3 AM. Pick a cover and walk in like you belong.", cam: { x: 0.6, floor: 1, span: 1.7 } },
+  { h: 'The job', p: 'Get into the vault on the top floor of Meridian Tower and walk out before morning. Nobody knows who you are, so you talk your way in.', cam: { x: 2.5, floor: 2.3, span: 3.4 } },
   { h: 'The guards', p: 'They stop you and ask who you are. Type your answer. Lies about tonight get caught, so stick to what you know.', cam: { x: 1.5, floor: 1, span: 1.6 } },
   { h: 'The radio', p: "Tell one guard a story he can't check. He repeats it on the radio, and guards who hear it let you pass.", cam: { x: 2.0, floor: 2, span: 1.9 } },
   { h: 'The vault', p: 'The code is read out once, with about {AIR} left on the clock. Catch it, reach the vault on floor 3, press E and type it. Then walk out the lobby.', cam: { x: 2.5, floor: 3, span: 1.4 }, red: true },
