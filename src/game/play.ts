@@ -16,28 +16,11 @@ export interface Convo { guard: string; stop: boolean; until: number; answered: 
 
 export interface Objective { text: string; done: boolean }
 
-const SKINS = ['#f1c9a5', '#e0ac85', '#c68642', '#a0663c', '#8d5524', '#6b3e1f'];
-const HAIRS = ['#1b1b1b', '#3b2618', '#6b4a2b', '#9a9a9a', '#2b2b2b'];
+export { guardLook, playerLook } from '../ui/characters.ts';
+import { guardLook, playerLook, chiefLook } from '../ui/characters.ts';
+export const CHIEF_LOOK: Look = chiefLook();
 
-function hash(s: string) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0) / 4294967296; }
-
-export function guardLook(gu: E.Guard): Look {
-  const r = hash(gu.id + gu.name);
-  return {
-    kind: 'guard', skin: SKINS[Math.floor(r * SKINS.length)], hair: HAIRS[Math.floor(hash(gu.name) * HAIRS.length)],
-    body: gu.deep ? '#26345c' : '#1f2b4a', trim: gu.deep ? '#c9a227' : '#8fa3c9',
-    cap: gu.deep ? 'gold' : 'guard', build: hash(gu.name + 'b'), height: 0.93 + hash(gu.name + 'h') * 0.14,
-    deep: gu.deep, item: gu.item,
-  };
-}
-
-export function playerLook(cover: Cover): Look {
-  if (cover === 'cleaner') return { kind: 'player', skin: '#d9a77a', hair: '#3b2618', body: '#1f7a6a', trim: '#f2d16b', cap: 'beanie', build: 0.35, height: 0.98, cover };
-  if (cover === 'tech') return { kind: 'player', skin: '#b07a52', hair: '#1b1b1b', body: '#c2611f', trim: '#e8e8e8', cap: 'hardhat', build: 0.55, height: 1.02, cover };
-  return { kind: 'player', skin: '#e8c3a0', hair: '#5a3a22', body: '#5b606e', trim: '#39FF88', cap: 'none', build: 0.3, height: 1, cover };
-}
-
-export const CHIEF_LOOK: Look = { kind: 'chief', skin: '#a0663c', hair: '#2b2b2b', body: '#6e1f2a', trim: '#c9a227', cap: 'none', build: 1, height: 1.08 };
+export function hash(s: string) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0) / 4294967296; }
 
 export const COVERS: Record<Cover, { alias: string; role: string; line: string }> = {
   cleaner: { alias: 'Agnes Moretti', role: 'Night cleaner', line: 'You are booked through the agency tonight. You push a cart, nobody looks twice.' },
@@ -319,7 +302,7 @@ export class Play {
     for (const l of g.radio.slice(this.seen)) {
       const who = l.from === 'chief' ? 'chief' : l.from;
       const kind: BubbleKind = g.flagged.includes(l.id) || l.id.startsWith('flag-') ? 'bad' : l.kind === 'relay' ? 'relay' : l.kind === 'fake' ? 'fake' : l.kind === 'chief' ? 'chief' : l.kind === 'code' ? 'code' : 'chatter';
-      this.say(who, l.text.replace(/^Unit \d+: /, '').replace(/^Chief[^:]*: /, ''), kind);
+      if (kind !== 'code') this.say(who, l.text.replace(/^Unit \d+: /, '').replace(/^Chief[^:]*: /, ''), kind);
       if (l.parentId) {
         const p = g.radio.find(x => x.id === l.parentId);
         if (p && p.from !== l.from) this.trails.push({ from: p.from, to: l.from, age: 0, bad: false });
@@ -353,7 +336,7 @@ export class Play {
     }
     actors.push({ id: 'you', x: this.you.x, floor: this.you.floor, facing: this.you.facing, pose: this.you.climbing ? 'climb' : this.convo ? 'talk' : this.you.moving ? 'walk' : 'idle', look: playerLook(this.cover), label: 'YOU', name: COVERS[this.cover].alias, sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false });
     const chiefRoom = E.roomById(g.world, 'f3-chief')!;
-    actors.push({ id: 'chief', x: chiefRoom.x + 0.28, floor: 3, facing: 1, pose: g.chief.awake ? 'alarm' : 'sleep', look: CHIEF_LOOK, label: 'CHIEF', name: 'The Chief', sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false });
+    actors.push({ id: 'chief', x: chiefRoom.x + 0.45, floor: 3, facing: 1, pose: g.chief.awake ? 'alarm' : 'sleep', look: CHIEF_LOOK, label: 'CHIEF', name: 'The Chief', sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false });
     return {
       g, actors, bubbles: this.bubbles, trails: this.trails, marker: overview ? null : this.marker(), hint: overview ? null : this.hint(),
       focus: 'you', overview, chiefCalm: Math.max(0, 1 - g.sus.building / 70), chiefAwake: g.chief.awake, vaultOpen: g.looted,

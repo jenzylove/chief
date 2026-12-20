@@ -123,3 +123,6 @@ input:disabled { opacity: .45; }
 .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; width: 100%; margin: 8px 0; }
 .stats div { background: #111830; border-radius: 10px; padding: 10px; font: 13px var(--mono); color: var(--dim); }
 .stats b { display: block; font: 400 34px var(--display); color: var(--ink); }
+.objectives { width: 300px; top: 10px; left: 10px; padding: 8px 12px; }
+.objtitle { display: flex; align-items: center; gap: 10px; font-size: 16px; }
+.pips { display: flex; gap: 4px; } .pips i { width: 16px; height: 5px; border-radius: 3px; background: #2c3858; } .pips i.done { background: var(--radio); } .pips i.now { background: var(--lamp); }

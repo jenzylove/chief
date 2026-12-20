@@ -1,0 +1,152 @@
+// Standalone art preview: http://localhost:5191/preview.html
+// Switches: ?overview=1 ?alarm=1 ?awake=1 ?select=1 ?poses=1 ?open=1 ?floor=2 ?t=12 (freeze time)
+import '@fontsource/anton/400.css';
+import '@fontsource/barlow-semi-condensed/600.css';
+import '@fontsource/barlow-semi-condensed/700.css';
+import '@fontsource/share-tech-mono/400.css';
+import * as E from '../engine/index.ts';
+import { Scene } from './scene.ts';
+import { drawCharacter, guardLook, playerLook, chiefLook } from './characters.ts';
+import type { ActorView, BubbleView, TrailView, ViewState, Pose, Look, Floor } from './view.ts';
+
+const q = new URLSearchParams(location.search);
+const flag = (k: string) => q.get(k) === '1';
+const frozen = q.has('t') ? Number(q.get('t')) : null;
+
+let g = E.newGame('2026-12-20', 'cleaner');
+for (let i = 0; i < 30; i++) g = E.tick(g, 1);
+
+// guards spread across their rooms
+const byRoom = new Map<string, E.Guard[]>();
+for (const gu of g.world.guards) { let r = E.guardRoomAt(gu, g.t); if (r === 'f3-chief') r = 'f3-hall'; const a = byRoom.get(r) ?? []; a.push(gu); byRoom.set(r, a); }
+const actors: ActorView[] = [];
+const poses: Pose[] = ['idle', 'idle', 'talk', 'idle', 'walk'];
+for (const [roomId, list] of byRoom) {
+  const room = E.roomById(g.world, roomId)!;
+  list.forEach((gu, i) => {
+    const x = room.x + (i + 1) / (list.length + 1) * 0.9 + 0.05;
+    const sus = (gu.unit * 37) % 100;
+    actors.push({
+      id: gu.id, x, floor: room.floor as Floor, facing: i % 2 ? -1 : 1, pose: poses[(gu.unit + i) % poses.length],
+      look: guardLook(gu), label: String(gu.unit), name: E.guardLabel(gu), sus: sus < 40 ? sus : sus > 80 ? 72 : sus - 30,
+      cleared: gu.unit % 7 === 0, heardStory: gu.unit % 4 === 0, sharp: gu.unit % 11 === 0, selected: false, torch: room.restricted && i === 0,
+    });
+  });
+}
+const focusFloor = Number(q.get('floor') ?? 1) as Floor;
+const youX = focusFloor === 1 ? 3.3 : focusFloor === 2 ? 2.6 : 2.25;
+const you: ActorView = {
+  id: 'you', x: youX, floor: focusFloor, facing: -1, pose: 'walk', look: playerLook((q.get('cover') as any) ?? 'cleaner'),
+  label: 'YOU', name: 'You, the night cleaner', sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false,
+};
+actors.push(you);
+const awake = flag('awake') || flag('alarm');
+actors.push({
+  id: 'chief', x: 1.42, floor: 3, facing: 1, pose: awake ? 'alarm' : 'sleep', look: chiefLook(), label: 'CHIEF', name: 'The Chief',
+  sus: 0, cleared: false, heardStory: false, sharp: false, selected: false, torch: false,
+});
+// the guard you are talking to: nearest guard on your floor
+const near = actors.filter(a => a.floor === focusFloor && a.look.kind === 'guard').sort((a, b) => Math.abs(a.x - youX) - Math.abs(b.x - youX))[0];
+if (near) {
+  near.selected = true; near.pose = 'talk';
+  you.x = near.x + (near.x > 3.5 ? -0.42 : 0.42);
+  near.facing = near.x < you.x ? 1 : -1; you.facing = near.x < you.x ? -1 : 1; you.pose = 'talk';
+  for (const a of actors) if (a !== near && a !== you && a.floor === you.floor && Math.abs(a.x - you.x) < 0.2) a.x += a.x < you.x ? -0.15 : 0.15;
+}
+const guardsOn = (f: number) => actors.filter(a => a.floor === f && a.look.kind === 'guard');
+const relayA = guardsOn(2)[1], relayB = guardsOn(2)[5] ?? guardsOn(3)[0];
+const stopper = guardsOn(focusFloor === 1 ? 2 : 1)[3];
+if (stopper) stopper.pose = 'stop';
+const coder = guardsOn(3)[2];
+const chatterer = guardsOn(1)[0];
+const sharpG = guardsOn(3)[4];
+if (sharpG) sharpG.sharp = true;
+
+function bubbles(t: number): BubbleView[] {
+  const loop = (off: number, life: number) => ((t + off) % (life + 2));
+  const out: BubbleView[] = [];
+  const add = (who: string | undefined, text: string, kind: BubbleView['kind'], off: number, life = 6) => { if (who) out.push({ who, text, kind, age: loop(off, life), life }); };
+  add('you', 'Evening. BrightClean, I am covering for Agnes tonight. Mail room first, then up.', 'talk', 3);
+  add(near?.id, 'Agnes? She never said. Fine, but keep that cart out of the lobby.', 'reply', 2.4);
+  add(relayA?.id, 'Unit 12: cleaner on 1 says Agnes sent her. Sounds right.', 'relay', 1.5);
+  add(chatterer?.id, 'Somebody ate my sandwich. I am not joking.', 'chatter', 4);
+  add(coder?.id, '6307', 'code', 2, 7);
+  add(stopper?.id, 'Hold it right there.', 'stop', 3.5);
+  add(sharpG?.id, 'Funny. The agency rota says Thursday.', 'sharp', 0.8);
+  if (awake) add('chief', 'WHO IS ON MY FLOOR?', 'chief', 2.5);
+  return out;
+}
+function trails(t: number): TrailView[] {
+  const out: TrailView[] = [];
+  if (relayA && relayB) out.push({ from: relayA.id, to: relayB.id, age: (t * 1) % 3.2, bad: false });
+  if (near && chatterer) out.push({ from: near.id, to: guardsOn(3)[1]?.id ?? chatterer.id, age: (t + 1.2) % 3.2, bad: true });
+  return out;
+}
+
+if (flag('select') || flag('poses')) {
+  const wrap = document.getElementById('select')!;
+  (document.getElementById('scene') as HTMLCanvasElement).style.display = 'none';
+  wrap.style.display = 'flex';
+  const deepGuards = g.world.guards.filter(x => x.deep);
+  const items: [string, Look, Pose][] = flag('poses')
+    ? (['idle', 'walk', 'talk', 'stop', 'alarm', 'climb', 'sleep'] as Pose[]).map(p => [p.toUpperCase(), guardLook(deepGuards[2]), p] as [string, Look, Pose])
+    : [
+        ['CLEANER', playerLook('cleaner'), 'idle'],
+        ['ELEVATOR TECH', playerLook('tech', '#e0ac85', '#2e211a'), 'idle'],
+        ['NEW HIRE', playerLook('newhire', '#8a5434', '#1b1512'), 'idle'],
+        ['UNIT ' + g.world.guards[3].unit, guardLook(g.world.guards[3]), 'idle'],
+        ['DEEP, ' + (deepGuards[0].item ?? ''), guardLook(deepGuards[0]), 'talk'],
+        ['DEEP, ' + (deepGuards[2].item ?? ''), guardLook(deepGuards[2]), 'stop'],
+        ["THE CHIEF", chiefLook(), "alarm"],
+      ];
+  const cans: [HTMLCanvasElement, Look, Pose][] = [];
+  for (const [name, look, pose] of items) {
+    const card = document.createElement('div'); card.className = 'card';
+    const cv = document.createElement('canvas'); const W = 190, H = 320, dpr = Math.min(2, devicePixelRatio || 1);
+    cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    card.appendChild(cv); const lab = document.createElement('div'); lab.textContent = name.length > 28 ? name.slice(0, 28) : name; card.appendChild(lab);
+    wrap.appendChild(card); cans.push([cv, look, pose]);
+  }
+  const loop = (ms: number) => {
+    const t = frozen ?? ms / 1000;
+    for (const [cv, look, pose] of cans) {
+      const c = cv.getContext('2d')!; const dpr = cv.width / 190;
+      c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, 190, 320);
+      const cart = look.cover === 'cleaner';
+      drawCharacter(c, cart ? 52 : 95, 300, 260, look, pose, t, 1);
+    }
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+} else {
+  const canvas = document.getElementById('scene') as HTMLCanvasElement;
+  const scene = new Scene(canvas);
+  let last = performance.now();
+  let frames = 0;
+  (window as any).__fps = () => frames;
+  const loop = (ms: number) => {
+    const dt = Math.min(0.05, (ms - last) / 1000); last = ms; frames++;
+    const t = frozen ?? ms / 1000;
+    const v: ViewState = {
+      g, actors, bubbles: bubbles(t), trails: trails(t),
+      marker: { x: 2.47, floor: 3, label: 'The vault' },
+      hint: near ? { x: you.x, floor: you.floor, text: 'E  Talk to ' + near.name.split(', ').pop() } : null,
+      focus: 'you', overview: flag('overview'), chiefCalm: awake ? 0 : Number(q.get('calm') ?? 0.7), chiefAwake: awake,
+      vaultOpen: flag('open'), alarm: flag('alarm'), t,
+    };
+    scene.render(v, dt);
+    (window as any).__v = v;
+    requestAnimationFrame(loop);
+  };
+  (window as any).__bench = (mode: string, n = 20) => {
+    const v0 = (window as any).__v as ViewState;
+    const v = mode === 'noactors' ? { ...v0, actors: [], bubbles: [], trails: [] } : mode === 'nobubbles' ? { ...v0, bubbles: [], trails: [] } : v0;
+    const c = canvas.getContext('2d')!;
+    c.getImageData(0, 0, 1, 1);
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) { scene.render({ ...v, t: v.t + i * 0.016 }, 0.016); c.getImageData(0, 0, 1, 1); }
+    return (performance.now() - t0) / n;
+  };
+  requestAnimationFrame(loop);
+  canvas.addEventListener('click', e => { const r = canvas.getBoundingClientRect(); console.log('hit', JSON.stringify(scene.hit(e.clientX - r.left, e.clientY - r.top))); });
+}

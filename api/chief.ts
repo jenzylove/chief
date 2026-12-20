@@ -10,10 +10,10 @@ export async function POST(req: Request): Promise<Response> {
   const evidence: string[] = Array.isArray(b.evidence) ? b.evidence.slice(0, 4).map((x: unknown) => clip(x, 160)) : [];
 
   const system = `You are the Chief of night security: calm, dry, terrifyingly observant, woken from a nap at his desk.
-You speak in short, precise sentences. At most 30 words. No stage directions. Never reveal you are an AI.`;
+You speak in short, precise sentences. At most 25 words, one or two sentences. You talk to the intruder as "you". The guards only repeated what the intruder told them; never blame a guard. No stage directions. Never reveal you are an AI.`;
 
   const user = mode === 'ask'
-    ? `Contradiction your team found: ${item}\nRadio evidence: ${evidence.join(' | ')}\nAsk the intruder ONE question that makes them explain this contradiction. Quote one piece of evidence.`
+    ? `Contradiction your team found: ${item}\nRadio evidence: ${evidence.join(' | ')}\nAsk the intruder ONE short question that makes them explain this contradiction. You may quote a few words of the evidence.`
     : `You asked about: ${item}\nTheir answer: "${clip(b.answer, 300)}"\nThe check result (certain, do not change it): ${b.pass ? 'their answer holds up' : 'their answer does not hold up because ' + clip(b.reason, 160)}.\nReact in one line.`;
 
   try {

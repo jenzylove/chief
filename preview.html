@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Scene preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #070a12; overflow: hidden; }
+    canvas#scene { display: block; width: 100vw; height: 100vh; }
+    #select { display: none; position: fixed; inset: 0; background: radial-gradient(ellipse at center, #182038, #070a12); align-items: center; justify-content: center; gap: 18px; flex-wrap: wrap; padding: 30px; box-sizing: border-box; }
+    #select .card { background: rgba(14,20,36,0.9); border: 1px solid rgba(255,179,71,0.25); border-radius: 10px; padding: 10px 10px 14px; text-align: center; font: 600 18px 'Barlow Semi Condensed', sans-serif; color: #f1eee6; letter-spacing: 0.04em; }
+    #select canvas { display: block; }
+  </style>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="select"></div>
+  <script type="module" src="/src/ui/preview.ts"></script>
+</body>
+</html>

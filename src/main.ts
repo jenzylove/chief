@@ -64,7 +64,7 @@ function briefing() {
   <div class="screen-full">
     <canvas id="scene"></canvas>
     <div class="brief">
-      <div class="kicker">3:00 AM · HALVERSON TOWER · ${esc(seed)}</div>
+      <div class="kicker">3:00 AM · MERIDIAN TOWER · ${esc(seed)}</div>
       <h1>DON'T WAKE<br><span>THE CHIEF</span></h1>
       <div class="job">
         <div class="jobline"><b>The job.</b> The vault on floor 3. Tonight's code is read out on the guards' radio once, at ${mmss(demo.g.world.vault.airAtSecond)}.</div>
@@ -314,7 +314,8 @@ function renderHud() {
   if (html !== lastHud) { document.getElementById('hud')!.innerHTML = html; lastHud = html; }
   const obj = play.objectives();
   const next = obj.findIndex(o => !o.done);
-  document.getElementById('obj')!.innerHTML = `<div class="objtitle">THE JOB</div>${obj.map((o, i) => `<div class="step ${o.done ? 'done' : i === next ? 'now' : ''}"><span class="box">${o.done ? '✓' : i + 1}</span>${esc(o.text)}</div>`).join('')}`;
+  const cur = obj[next] ?? obj[obj.length - 1];
+  document.getElementById('obj')!.innerHTML = `<div class="objtitle">THE JOB <span class="pips">${obj.map((o, i) => `<i class="${o.done ? 'done' : i === next ? 'now' : ''}"></i>`).join('')}</span></div><div class="step now"><span class="box">${next + 1}</span>${esc(cur.text)}</div>`;
 }
 
 function radioPanel() {
@@ -373,7 +374,7 @@ function drawPortrait(look: Look | null) {
   const cv = document.getElementById('portrait') as HTMLCanvasElement | null; if (!cv) return;
   const ctx = cv.getContext('2d')!;
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#0b1020'; ctx.fillRect(0, 0, 120, 120);
-  if (look) drawCharacter(ctx, 60, 250, 280, look, 'talk', 0, 1);
+  if (look) drawCharacter(ctx, 52, 330, 300, look, 'idle', 0, 1);
 }
 
 function renderOverlay() {
@@ -412,7 +413,7 @@ function renderOverlay() {
       <div class="row"><input id="ans" autocomplete="off" placeholder="Your answer. Code checks it against the radio log." ${chiefBusy ? 'disabled' : ''}><button id="ansgo" ${chiefBusy ? 'disabled' : ''}>Answer</button><span id="chief-clock" class="clock"></span></div>
     </div></div>`;
     const fc = (document.getElementById('chiefface') as HTMLCanvasElement).getContext('2d')!;
-    fc.fillStyle = '#1a0b10'; fc.fillRect(0, 0, 110, 110); drawCharacter(fc, 55, 230, 260, CHIEF_LOOK, 'alarm', 0, -1);
+    fc.fillStyle = '#1a0b10'; fc.fillRect(0, 0, 110, 110); drawCharacter(fc, 58, 300, 270, CHIEF_LOOK, 'idle', 0, -1);
     const ans = document.getElementById('ans') as HTMLInputElement;
     ans.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') answer(ans.value); });
     document.getElementById('ansgo')!.onclick = () => answer(ans.value);
