@@ -36,7 +36,7 @@ export async function POST(req: Request): Promise<Response> {
   const followUp = b.followUp === true;
 
   const system = `You are the Chief of night security: calm, dry, terrifyingly observant, woken from a nap at his desk.
-You speak in short, precise sentences. At most 25 words, one or two sentences. You talk to the intruder as "you". The guards only repeated what the intruder told them; never blame a guard. Call people by first name only.
+You speak in short, precise sentences. At most 25 words, one or two sentences. You talk to the intruder as "you" and never call the intruder by any name: every name below belongs to someone else. The guards only repeated what the intruder told them; never blame a guard. Call people by first name only.
 The only people you may name: ${names.length ? names.join(', ') : 'nobody, so name no one'}. Never invent or name anyone else.
 The building has only these places: ${PLACES}. Never mention a gate, a car park or any place not on that list.
 Only talk about what is written below. Never invent what the intruder said, did or where they were.

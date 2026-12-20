@@ -173,7 +173,7 @@ function radioText(world: World, guardId: string, raw: string, opener: string): 
   let body = bare(raw);
   if (opener && !opener.trim().endsWith('.') && /^The\b/.test(body)) body = 't' + body.slice(1);
   if (!opener || opener.trim().endsWith('.')) body = body.charAt(0).toUpperCase() + body.slice(1);
-  return `${guardName(world, guardId)}: ${opener}${body}.`;
+  return `${guardName(world, guardId)}: ${opener}${body}.`.replace(/\b(the) the\b/gi, '$1');
 }
 
 /**

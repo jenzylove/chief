@@ -1,6 +1,6 @@
 # Don't Wake the Chief
 
-**Play the intruder for four minutes, then see the one door rule that would have stopped you.**
+**Play the intruder, then work the front desk. Six minutes on the move behind many real break ins: a name nobody can check.**
 
 **Play it:** https://chief-eight-omega.vercel.app (laptop or phone held sideways, no sign up)
 
@@ -14,15 +14,22 @@ Fireworks Ultra-fast Buildathon. Indie track, Open + closed category.
 
 Most break ins do not beat a lock. They beat a person: someone says a name the guard or the help desk cannot check, sounds routine, and gets waved through. In 2023 a caller posing as an employee talked a casino group's IT help desk into a reset, and the company was down for days. Pretexting like this was about 30% of social engineering incidents in Verizon's 2025 Data Breach Investigations Report, as summarized by DomainTools.
 
-Security training mostly runs the attack on staff and grades them. This game turns it around. **Front desk staff, guards and help desk teams play the intruder** against 30 live AI guards, and learn the move by doing it. When the night ends, the game names what they did and **runs their own night again under a door rule**, line by line, to show exactly where a callback would have stopped them.
+Security training mostly runs the attack on staff and grades them. This game gives the people on the door both sides of it, in about six minutes:
+
+1. **Play the intruder** (4 minutes). Talk your way past 30 live AI guards to the vault. The night ends with how you got in, named the way security teams name it, and **your own night replayed by code under a callback rule**, stopped at the exact line it would have caught.
+2. **Work the front desk** (2 minutes). Six visitors walk up at 3 AM, each voiced live by a model, each with a story. Code decided in advance who is real and who is lying. You have the night's staff sheet and a phone. Ask anything, make a call, let them in or turn them away. Then see who was who, and what your choices cost.
+
+The desk has one pair built to teach the hard part: a real contractor and a liar who both name a manager who works days. Both calls ring out. Let both in and a liar gets up; turn both away and a real job is lost. That is the trade a front desk makes every night, and why "no answer means no" has to be a written rule, not a hunch.
+
+**Who it is for:** front desk, guard and help desk staff, and the security lead who trains them. **What it replaces:** a slide about pretexting. **What it costs to run:** under a cent of model calls per person per round; no sign up, works on a phone held sideways.
 
 It is also just a heist game. Anyone can play a night for free.
 
 Sources: [MGM help desk breach (Specops)](https://specopssoft.com/blog/mgm-resorts-service-desk-hack/), [DBIR 2025 summary (DomainTools)](https://www.domaintools.com/blog/reflections-2025-verizon-dbir), [help desk attacks, Nov 2026 (Barracuda)](https://blog.barracuda.com/2026/11/24/help-desk-social-engineering-attacks).
 
-## The number
+## What each door rule costs
 
-`npm run rules` plays 149 scripted break ins through the game engine on 30 generated buildings, with five cover stories, under three door rules. Pure code, no model, the same result every run. Full table: [`docs/rule-test.md`](docs/rule-test.md).
+`npm run rules` plays 149 scripted break ins through the game engine on 30 generated buildings, with five cover stories, under three door rules. Full table: [`docs/rule-test.md`](docs/rule-test.md).
 
 | Door rule | Break ins that got out |
 |---|---|
@@ -30,13 +37,15 @@ Sources: [MGM help desk breach (Specops)](https://specopssoft.com/blog/mgm-resor
 | Call back first: check the staff list, call the person, the desk or the company named | 30 of 149 |
 | Call back, and no answer means no | 0 of 149 |
 
-**All 30 that beat the callback named a real manager who works days:** the phone rings out at night, and the guard takes their word. Only "no answer means no" closes that gap. Help desk attacks pick real names for the same reason.
+Read this as the rules written out and played on 30 buildings, not as a study: the callback is code I wrote, so the table shows what each rule stops by construction. What it makes concrete is the gap. All 30 that beat the callback named a real manager who works days, because nobody picks up at night. The front desk shows the other side of that gap: the strict rule also turns away a real visitor whose contact is asleep.
+
+**Real shifts.** Every finished desk shift sends its score (no names, no text) so results from real people can be counted. They are reported in [`docs/shifts.md`](docs/shifts.md) as they come in.
 
 ## Three things you can check in five minutes
 
-1. **Code decides what is true, the model only talks.** Every line you type is parsed into claims, and the engine checks each claim against tonight's roster, shifts and radio. The model never decides if you lied, who trusts you, or whether you win. Proof: `src/engine/claims.ts`, `src/engine/game.ts`, and 229 tests (`npm test`).
+1. **Code decides what is true, the model only talks.** Every line you type is parsed into claims, and the engine checks each claim against tonight's roster, shifts and radio. The model never decides if you lied, who trusts you, or whether you win. Proof: `src/engine/claims.ts`, `src/engine/game.ts`, `src/engine/desk.ts`, and 233 tests (`npm test`).
 2. **The replay is your own night, not a script.** Every line you said is run again from the exact moment you said it, with guards following the rule (`replayNight` in `src/engine/game.ts`, rules in `src/engine/policy.ts`).
-3. **Live guard replies come back in under a second.** Guards speak through Fireworks on `deepseek-v4p1-flash-1214-ultrafast`: 0.3 to 0.9 s a line in live runs. The conversation only works as a game because the reply lands before the player stops waiting.
+3. **Every voice is live and fast.** Guards and desk visitors speak through Fireworks on `deepseek-v4p1-flash-1214-ultrafast`: 0.3 to 1 s for the reply. A guard turn also reads your words first (Nexus Auto, about 1 s), so the whole turn is about 1.5 to 2 s, and the tag under each line shows both times.
 
 ## How a night works
 
@@ -58,7 +67,7 @@ Controls: arrows or A/D to walk, W/S on the stairs, E to talk or use the keypad.
 | Job | Model | Why |
 |---|---|---|
 | Turn your line into claims | Nexus Auto (`model: "auto"`) | Routed by Nexus. On my account it served the fast DeepSeek model every time |
-| Guard lines | `deepseek-v4p1-flash-1214-ultrafast`, reasoning off | Thirty guards need replies fast and cheap |
+| Guard lines and desk visitors | `deepseek-v4p1-flash-1214-ultrafast`, reasoning off | Thirty guards and six visitors need replies fast and cheap |
 | Sharp guards (your story got clever) | the same model, reasoning on | A harder question when you push your luck |
 | The Chief | `glm-5p3-fast`, reasoning on | Stays in character for a three question interrogation. Code grades the answers |
 
@@ -73,6 +82,7 @@ Every guard and Chief line shows, in faint type, the model that served it and ho
 | Guard and Chief lines | Live model calls. If a reply breaks character twice, a short written line for that verdict is used and marked `code` |
 | Door rule test (`npm run rules`) | 149 scripted break ins per rule through the real engine. The intruder is a script, so it shows what each rule stops, not how people play |
 | The replay | Code reruns your own lines from the exact state they were said in |
+| The front desk | Who is real and what a call finds are code, fixed per night. The visitor's answers are live model calls |
 | Lie detection | Code, against facts generated for tonight |
 | The building | Generated from the date, so everyone plays the same tower each day |
 | Lie test (`npm run lies`) | 50 claims, 0 misses, plus 10 prompt injection lines and 5 clean controls. It feeds claims straight to the checker, so it tests the rules |
@@ -90,7 +100,7 @@ Every guard and Chief line shows, in faint type, the model that served it and ho
 
 ```bash
 npm install
-npm test          # 229 tests
+npm test          # 233 tests
 npm run lies      # the lie test
 npm run rules     # the door rule test, writes docs/rule-test.md
 cp .env.example .env.local   # then paste your Fireworks key

@@ -7,7 +7,7 @@ export const session = Math.random().toString(36).slice(2);
 export const meter = new CostMeter();
 
 /** The model that read each claim off your words, and how long it took. Keyed by claim id. */
-export interface Tag { model: string; ms: number }
+export interface Tag { model: string; ms: number; /** The whole turn: reading your words plus the reply. */ total?: number }
 export const claimTags = new Map<string, Tag>();
 
 /** Everything the player said tonight, with the exact state it was said in, for the door rule replay. */
@@ -42,7 +42,7 @@ async function extract(g: E.GameState, line: string, speaker: string): Promise<E
 }
 
 export interface TurnResult {
-  reply: string; tier: E.Tier; why: string[]; model: string; ms: number;
+  reply: string; tier: E.Tier; why: string[]; model: string; ms: number; total: number;
   verdicts: E.TalkResult['verdicts'];
   injection: boolean;
 }
@@ -50,6 +50,7 @@ export interface TurnResult {
 /** One player line to one guard. */
 export async function playerTurn(g: E.GameState, guardId: string, line: string): Promise<{ g: E.GameState; r: TurnResult }> {
   const guard = E.getGuard(g.world, guardId)!;
+  const t0 = Date.now();
   const claims = await extract(g, line, 'player');
   const res = E.talk(g, guardId, line, claims);           // code: check, score, suspicion, radio report
   nightLog.push({ kind: 'talk', before: g, who: guardId, text: line, claims });
@@ -69,7 +70,7 @@ export async function playerTurn(g: E.GameState, guardId: string, line: string):
   meter.add({ kind: res.turn.tier === 'sharp' ? 'sharp' : 'guard', ...gv.t });
   return {
     g: res.state,
-    r: { reply: gv.text, tier: res.turn.tier, why: res.turn.why, model: gv.written ? 'written' : gv.t.model, ms: gv.t.ms, verdicts: res.verdicts, injection: res.injection },
+    r: { reply: gv.text, tier: res.turn.tier, why: res.turn.why, model: gv.written ? 'written' : gv.t.model, ms: gv.t.ms, total: Date.now() - t0, verdicts: res.verdicts, injection: res.injection },
   };
 }
 
