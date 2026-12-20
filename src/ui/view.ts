@@ -65,6 +65,11 @@ export interface ViewState {
   vaultOpen: boolean;
   alarm: boolean;                      // red pulse across the building (Chief awake, wrong code, lockdown)
   t: number;                           // seconds since the scene started, for animation
+  // Optional camera. span = how many floors of height fill the screen (smaller = closer).
+  // With camera set, it overrides focus and overview: x in room widths (0 to 5), floor may be fractional.
+  camera?: { x: number; floor: number; span: number } | null;
+  span?: number;                       // follow camera zoom for normal play (default: fit the whole building width)
+  letterbox?: number;                  // 0 to 1, cinema bars for the opening shot
 }
 
 export type SceneHit = { kind: 'actor'; id: string } | { kind: 'room'; id: string; x: number; floor: Floor } | null;

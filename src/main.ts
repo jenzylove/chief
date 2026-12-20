@@ -55,75 +55,228 @@ function runScene(canvas: HTMLCanvasElement, getView: () => ReturnType<Play['vie
   rafId = requestAnimationFrame(frame);
 }
 
-// ---------- 1. Briefing ----------
+// ---------- 1. Front end: title and loading, the opening film, the rules, your role ----------
+// One demo night runs behind every front screen; only the camera and the words on top change.
 
-function briefing() {
-  overlay = 'none';
-  const demo = new Play(seed, 'cleaner');
-  app.innerHTML = `
-  <div class="screen-full">
-    <canvas id="scene"></canvas>
-    <div class="brief">
-      <div class="kicker">3:00 AM · MERIDIAN TOWER · ${esc(seed)}</div>
-      <h1>DON'T WAKE<br><span>THE CHIEF</span></h1>
-      <div class="job">
-        <div class="jobline"><b>The job.</b> The vault on floor 3. Tonight's code is read out on the guards' radio once, at ${mmss(demo.g.world.vault.airAtSecond)}.</div>
-        <div class="jobline"><b>The problem.</b> Thirty guards. They stop strangers, and they repeat everything they hear on the radio. Every time a story is repeated, it changes.</div>
-        <div class="jobline"><b>The play.</b> Tell one guard a story he cannot check. Let the radio carry it up to the vault door. Catch the code. Open the vault. Walk out.</div>
-        <div class="jobline danger"><b>The Chief.</b> He is asleep in his office on floor 3. Make the building suspicious and he wakes up with every lie you told pinned to his board.</div>
-      </div>
-      <button class="cta" id="next">Choose your cover</button>
-      <div class="keys">A D walk · W S stairs · E talk · Tab whole building</div>
-    </div>
-  </div>`;
-  runScene(document.getElementById('scene') as HTMLCanvasElement, () => demo.view(true), dt => { demo.update(dt); });
-  document.getElementById('next')!.onclick = () => { sfx.unlock?.(); music.unlock(); music.sting('briefing'); select(); };
-}
+type Shot = { at: number; x: number; floor: number; span: number; cap?: string };
+const FILM: Shot[] = [
+  { at: 0, x: 2.5, floor: 2, span: 4.4, cap: '3:00 AM. Meridian Tower.' },
+  { at: 4, x: 0.7, floor: 1, span: 1.45, cap: 'Thirty guards work the night shift.' },
+  { at: 8, x: 3.0, floor: 1, span: 1.45 },
+  { at: 10, x: 1.0, floor: 2, span: 1.55, cap: 'They stop strangers. And they repeat everything on the radio.' },
+  { at: 15, x: 3.4, floor: 2, span: 1.55 },
+  { at: 17, x: 2.5, floor: 3, span: 1.35, cap: 'The vault code goes out on that radio. Once.' },
+  { at: 21, x: 1.45, floor: 3, span: 1.05, cap: 'And the Chief is asleep.' },
+  { at: 24.5, x: 1.45, floor: 3, span: 0.95, cap: "Don't wake him." },
+  { at: 28, x: 2.5, floor: 2, span: 4.4 },
+];
+const FILM_END = FILM[FILM.length - 1].at;
+const ease = (k: number) => k * k * (3 - 2 * k);
 
-// ---------- 2. Character select ----------
+const RULES: { h: string; p: string }[] = [
+  { h: 'You', p: "A stranger inside Meridian Tower at 3 AM. Pick a cover and walk in like you belong." },
+  { h: 'The guards', p: 'They stop you and ask who you are. Type your answer. Code checks every claim against what is true tonight.' },
+  { h: 'The radio', p: "Tell one guard a story he can't check. He repeats it on the radio, and guards who hear it let you pass." },
+  { h: 'The vault', p: 'The code is read out once, at {AIR}. Catch it, reach the vault on floor 3, press E and type it. Then walk out the lobby.' },
+  { h: 'The Chief', p: 'Make the tower suspicious and he wakes up. Then you answer to him.' },
+];
 
-function select() {
-  cancelAnimationFrame(rafId); scene = null;
-  const covers: Cover[] = ['cleaner', 'tech', 'newhire'];
-  const w = E.makeWorld(seed);
-  app.innerHTML = `
-  <div class="select">
-    <div class="kicker">PICK YOUR COVER</div>
-    <h2>Who are you tonight?</h2>
-    <div class="cards">${covers.map(c => `
-      <button class="cover ${c === chosen ? 'on' : ''}" data-cover="${c}">
-        <canvas class="pose" data-look="${c}" width="300" height="300"></canvas>
-        <div class="alias">${esc(COVERS[c].alias)}</div>
-        <div class="role">${esc(COVERS[c].role)}</div>
-        <div class="line">${esc(COVERS[c].line)}</div>
-        <div class="knows"><b>What you know, true tonight</b>${E.coverSheet(w, c).map(x => `<div>${esc(x)}</div>`).join('')}</div>
-      </button>`).join('')}
-    </div>
-    <div class="row center"><button class="ghost" id="back">Back</button><button class="cta" id="go">Start the job</button></div>
-  </div>`;
-  const canv = [...app.querySelectorAll<HTMLCanvasElement>('canvas.pose')];
-  let t = 0, last = performance.now();
-  const frame = (now: number) => {
-    if (!document.querySelector('.select')) return;
-    t += (now - last) / 1000; last = now;
-    for (const cv of canv) {
-      const c = cv.dataset.look as Cover;
-      const ctx = cv.getContext('2d')!;
-      ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
-      const glow = ctx.createRadialGradient(150, 230, 10, 150, 200, 170);
-      glow.addColorStop(0, c === chosen ? 'rgba(255,179,71,.35)' : 'rgba(120,140,200,.15)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = glow; ctx.fillRect(0, 0, 300, 300);
-      drawCharacter(ctx, 150, 280, 250, playerLook(c), c === chosen ? 'walk' : 'idle', t, 1);
+let demo: Play | null = null;
+let phase: 'boot' | 'title' | 'film' | 'rules' | 'role' = 'boot';
+let filmT = 0, ruleI = 0, lastCap = '';
+
+function frontView() {
+  const v = demo!.view(false);
+  v.actors = v.actors.filter(a => a.id !== 'you');
+  v.marker = null; v.hint = null;
+  if (phase === 'film') {
+    let i = 0; while (i < FILM.length - 2 && filmT >= FILM[i + 1].at) i++;
+    const a = FILM[i], b = FILM[i + 1];
+    const k = ease(Math.max(0, Math.min(1, (filmT - a.at) / (b.at - a.at))));
+    v.camera = { x: a.x + (b.x - a.x) * k, floor: a.floor + (b.floor - a.floor) * k, span: Math.exp(Math.log(a.span) + (Math.log(b.span) - Math.log(a.span)) * k) };
+    v.letterbox = Math.min(1, filmT / 0.8, (FILM_END - filmT) / 0.8);
+    // The rumor shot: one guard passes a story to another over the radio.
+    if (filmT > 11 && filmT < 16.5) {
+      const f2 = v.actors.filter(x => x.floor === 2 && x.id !== 'chief').sort((p, q) => p.x - q.x);
+      if (f2.length > 1) {
+        const from = f2[0], to = f2[f2.length - 1];
+        v.trails = [...v.trails, { from: from.id, to: to.id, age: (filmT - 11) % 2.4, bad: false }];
+        v.bubbles = [...v.bubbles, { who: from.id, text: `Unit ${from.label}: New cleaner on two. Says Dave sent her up.`, kind: 'relay', age: filmT - 11, life: 5 }];
+      }
     }
-    rafId = requestAnimationFrame(frame);
-  };
-  rafId = requestAnimationFrame(frame);
-  app.querySelectorAll<HTMLButtonElement>('[data-cover]').forEach(b => b.onclick = () => { chosen = b.dataset.cover as Cover; app.querySelectorAll('.cover').forEach(x => x.classList.toggle('on', (x as HTMLElement).dataset.cover === chosen)); sfx.uiTick?.(); });
-  document.getElementById('back')!.onclick = briefing;
-  document.getElementById('go')!.onclick = () => start(chosen);
+  } else {
+    // Title, rules and role: a slow drift across the whole tower.
+    const t = performance.now() / 1000;
+    v.camera = { x: 2.5 + Math.sin(t * 0.07) * 0.35, floor: 2.05, span: phase === 'role' ? 4.6 : 4.0 };
+    v.letterbox = 0;
+  }
+  return v;
 }
 
-// ---------- 3. The run ----------
+function setCaption(text: string) {
+  if (text === lastCap) return;
+  lastCap = text;
+  const el = document.getElementById('cap'); if (!el) return;
+  el.classList.remove('on');
+  setTimeout(() => { el.textContent = text; if (text) el.classList.add('on'); }, 260);
+}
+
+function frontTick(dt: number) {
+  demo!.update(dt);
+  if (phase === 'film') {
+    filmT += dt;
+    let cap = ''; for (const s of FILM) if (filmT >= s.at && s.cap !== undefined) cap = s.cap;
+    if (filmT > FILM_END - 1.2) cap = '';
+    setCaption(cap);
+    const bar = document.getElementById('filmbar'); if (bar) bar.style.width = `${Math.min(100, filmT / FILM_END * 100)}%`;
+    if (filmT >= FILM_END) rules();
+  }
+  if (phase === 'role') drawRolePoses(dt);
+}
+
+function front() {
+  cancelAnimationFrame(rafId);
+  play = null; overlay = 'none';
+  demo = new Play(seed, 'cleaner');
+  phase = 'boot'; filmT = 0; ruleI = 0; lastCap = '';
+  app.innerHTML = `
+  <div class="front">
+    <canvas id="scene"></canvas>
+    <div class="shade" id="shade"></div>
+    <div class="layer" id="layer"></div>
+    <div class="cap" id="cap"></div>
+  </div>`;
+  runScene(document.getElementById('scene') as HTMLCanvasElement, frontView, frontTick);
+  title();
+}
+
+async function title() {
+  phase = 'boot';
+  document.getElementById('shade')!.className = 'shade title';
+  document.getElementById('layer')!.innerHTML = `
+    <div class="titlecard">
+      <div class="kicker">A HEIST IN ONE NIGHT</div>
+      <h1 class="logo">DON'T WAKE<br><span>THE CHIEF</span></h1>
+    </div>
+    <div class="loader" id="loader">
+      <div class="loadbar"><i id="loadfill"></i></div>
+      <div class="loadtext" id="loadtext">Loading</div>
+    </div>`;
+  const fill = document.getElementById('loadfill')!, txt = document.getElementById('loadtext')!;
+  const steps: [string, () => Promise<unknown>][] = [
+    ['Loading the type', () => Promise.all(['400 40px Anton', '600 20px "Barlow Semi Condensed"', '800 20px "Barlow Semi Condensed"', '400 16px "Share Tech Mono"'].map(f => document.fonts.load(f)))],
+    ['Building the tower', () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))],
+    ['Waking the night shift', () => new Promise(r => setTimeout(r, 350))],
+    ['Tuning the radio', () => new Promise(r => setTimeout(r, 350))],
+  ];
+  const t0 = performance.now();
+  for (let i = 0; i < steps.length; i++) {
+    txt.textContent = steps[i][0];
+    await steps[i][1]();
+    fill.style.width = `${Math.round((i + 1) / steps.length * 100)}%`;
+  }
+  const wait = 1500 - (performance.now() - t0); if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  if (phase !== 'boot') return;
+  phase = 'title';
+  document.getElementById('loader')!.innerHTML = `<button class="press" id="start">Click to start</button>`;
+  document.getElementById('start')!.onclick = film;
+}
+
+function film() {
+  sfx.unlock?.(); music.unlock(); music.start(); music.setTension(0.15);
+  phase = 'film'; filmT = 0;
+  document.getElementById('shade')!.className = 'shade';
+  document.getElementById('layer')!.innerHTML = `<button class="skip" id="skip">Skip <span>Space</span></button><div class="filmbar"><i id="filmbar"></i></div>`;
+  document.getElementById('skip')!.onclick = rules;
+}
+
+function rules() {
+  if (phase === 'rules') return;
+  phase = 'rules'; setCaption('');
+  music.sting('briefing');
+  document.getElementById('shade')!.className = 'shade side';
+  renderRule();
+}
+
+function renderRule() {
+  const r = RULES[ruleI];
+  const air = mmss(demo!.g.world.vault.airAtSecond);
+  document.getElementById('layer')!.innerHTML = `
+    <div class="rule" id="rule">
+      <div class="kicker">HOW THE NIGHT WORKS · ${ruleI + 1} OF ${RULES.length}</div>
+      <h2>${esc(r.h)}</h2>
+      <p>${esc(r.p.replace('{AIR}', air))}</p>
+      <div class="rulefoot">
+        <div class="dots">${RULES.map((_, i) => `<i class="${i === ruleI ? 'on' : i < ruleI ? 'done' : ''}"></i>`).join('')}</div>
+        <button class="ghost" id="ruleskip">Skip</button>
+        <button class="cta" id="rulenext">${ruleI === RULES.length - 1 ? 'Choose your role' : 'Next'}</button>
+      </div>
+    </div>`;
+  document.getElementById('rulenext')!.onclick = nextRule;
+  document.getElementById('ruleskip')!.onclick = role;
+}
+
+function nextRule() { sfx.uiTick?.(); if (ruleI < RULES.length - 1) { ruleI++; renderRule(); } else role(); }
+
+let poseT = 0;
+function role() {
+  phase = 'role';
+  document.getElementById('shade')!.className = 'shade dim';
+  const covers: Cover[] = ['cleaner', 'tech', 'newhire'];
+  const w = demo!.g.world;
+  document.getElementById('layer')!.innerHTML = `
+    <div class="select">
+      <div class="kicker">CHOOSE YOUR ROLE</div>
+      <h2>Who are you tonight?</h2>
+      <div class="cards">${covers.map((c, i) => `
+        <button class="cover ${c === chosen ? 'on' : ''}" data-cover="${c}">
+          <span class="num">${i + 1}</span>
+          <canvas class="pose" data-look="${c}" width="300" height="300"></canvas>
+          <div class="alias">${esc(COVERS[c].alias)}</div>
+          <div class="role">${esc(COVERS[c].role)}</div>
+          <div class="line">${esc(COVERS[c].line)}</div>
+          <div class="knows"><b>True tonight, and you know it</b>${E.coverSheet(w, c).map(x => `<div>${esc(x)}</div>`).join('')}</div>
+        </button>`).join('')}
+      </div>
+      <button class="cta big" id="play">Play</button>
+      <div class="keys">A D walk · W S stairs · E talk and use · R spare radio · L radio log · Tab whole tower</div>
+    </div>`;
+  app.querySelectorAll<HTMLButtonElement>('[data-cover]').forEach(b => b.onclick = () => pick(b.dataset.cover as Cover));
+  document.getElementById('play')!.onclick = () => start(chosen);
+}
+
+function pick(c: Cover) {
+  chosen = c; sfx.uiTick?.();
+  app.querySelectorAll('.cover').forEach(x => x.classList.toggle('on', (x as HTMLElement).dataset.cover === chosen));
+}
+
+function drawRolePoses(dt: number) {
+  poseT += dt;
+  for (const cv of app.querySelectorAll<HTMLCanvasElement>('canvas.pose')) {
+    const c = cv.dataset.look as Cover;
+    const ctx = cv.getContext('2d')!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, cv.width, cv.height);
+    const glow = ctx.createRadialGradient(150, 230, 10, 150, 200, 170);
+    glow.addColorStop(0, c === chosen ? 'rgba(255,179,71,.4)' : 'rgba(120,140,200,.14)'); glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow; ctx.fillRect(0, 0, 300, 300);
+    drawCharacter(ctx, 150, 290, 270, playerLook(c), c === chosen ? 'walk' : 'idle', poseT, 1);
+  }
+}
+
+function frontKey(e: KeyboardEvent) {
+  const k = e.key.toLowerCase();
+  if (phase === 'title' && (k === 'enter' || k === ' ')) { film(); e.preventDefault(); }
+  else if (phase === 'film' && (k === ' ' || k === 'escape' || k === 'enter')) { rules(); e.preventDefault(); }
+  else if (phase === 'rules' && (k === 'enter' || k === ' ' || k === 'arrowright')) { nextRule(); e.preventDefault(); }
+  else if (phase === 'rules' && k === 'escape') { role(); e.preventDefault(); }
+  else if (phase === 'role') {
+    if (k === '1' || k === '2' || k === '3') pick((['cleaner', 'tech', 'newhire'] as Cover[])[+k - 1]);
+    if (k === 'arrowleft' || k === 'arrowright') { const l: Cover[] = ['cleaner', 'tech', 'newhire']; pick(l[(l.indexOf(chosen) + (k === 'arrowleft' ? 2 : 1)) % 3]); }
+    if (k === 'enter') start(chosen);
+  }
+}
+
+// ---------- 2. The run ----------
 
 function start(cover: Cover) {
   cancelAnimationFrame(rafId);
@@ -138,15 +291,15 @@ function start(cover: Cover) {
     if (kind === 'snub') { sfx.squelch?.(); renderTalk(); }
     if (kind === 'climb') sfx.footstep?.();
   };
+  cancelAnimationFrame(rafId); demo = null;
+  walkieOpen = false; toastText = '';
   app.innerHTML = `
   <div class="game">
+    <canvas id="scene"></canvas>
     <div class="hud" id="hud"></div>
-    <div class="stage">
-      <canvas id="scene"></canvas>
-      <div class="objectives" id="obj"></div>
-      <div class="keys inplay">A D walk · W S stairs · E talk · R fake call · Tab building</div>
-    </div>
-    <aside class="walkie"><div class="walkie-top"><span class="led"></span>CH 3 · NIGHT SHIFT</div><div class="tabs"><button data-tab="radio">Radio</button><button data-tab="map">Lie map</button></div><div class="wscreen" id="radio"></div><div class="notes" id="notes"></div></aside>
+    <div class="objectives" id="obj"></div>
+    <div class="banner" id="banner"></div>
+    <div class="walkie" id="walkie"><div class="walkie-top"><span class="led"></span>CH 3 · NIGHT SHIFT<span class="wkey" id="wkey">L</span></div><div class="tabs"><button data-tab="radio">Radio</button><button data-tab="map">Lie map</button></div><div class="wscreen" id="radio"></div><div class="notes" id="notes"></div></div>
     <div class="dialog" id="dialog">
       <canvas class="portrait" id="portrait" width="120" height="120"></canvas>
       <div class="dbody">
@@ -154,13 +307,15 @@ function start(cover: Cover) {
         <div class="say" id="sayline"></div>
         <div class="meta" id="meta"></div>
         <div class="row"><input id="say" autocomplete="off" placeholder=""><button id="go">Say</button><button id="leave" class="ghost">Walk away</button></div>
-        <div class="meta" id="notice"></div>
       </div>
     </div>
+    <div class="toast" id="toast"></div>
+    <div class="keys inplay">A D walk · W S stairs · E talk and use · R spare radio · L radio · Tab whole tower</div>
     <div id="overlay"></div>
   </div>`;
   const canvas = document.getElementById('scene') as HTMLCanvasElement;
-  runScene(canvas, () => play!.view(overview), dt => frameTick(dt));
+  runScene(canvas, () => { const v = play!.view(overview); if (!overview) v.span = 2.15; return v; }, dt => frameTick(dt));
+  document.getElementById('wkey')!.onclick = () => toggleWalkie();
   canvas.addEventListener('click', e => {
     if (!play || !scene || overlay !== 'none') return;
     const r = canvas.getBoundingClientRect(); const h = scene.hit(e.clientX - r.left, e.clientY - r.top);
@@ -179,6 +334,9 @@ function start(cover: Cover) {
   music.start(); music.setTension(0);
   renderAll();
 }
+
+let walkieOpen = false, toastText = '', toastTimer = 0;
+function toggleWalkie() { walkieOpen = !walkieOpen; document.getElementById('walkie')?.classList.toggle('open', walkieOpen); if (!walkieOpen) tab = 'radio'; renderSide(); }
 
 function leave() { if (!play?.convo) return; play.closeConvo(); renderTalk(); (document.activeElement as HTMLElement | null)?.blur(); }
 function focusSay() { setTimeout(() => (document.getElementById('say') as HTMLInputElement | null)?.focus(), 0); }
@@ -308,10 +466,12 @@ function renderHud() {
   const c = play.convo;
   const html = `
     <div class="timer ${left <= 30 ? 'low' : ''}">${mmss(left)}</div>
-    <div class="sleep"><div class="sleeplabel">${g.chief.awake ? 'THE CHIEF IS AWAKE' : calm > 0.6 ? 'The Chief is fast asleep' : calm > 0.3 ? 'The Chief is stirring' : 'The Chief is about to wake'}</div><div class="sleepbar"><i style="width:${Math.round(calm * 100)}%"></i></div></div>
-    <div class="alert">${c && c.stop && !c.answered ? `<b>${esc(E.getGuard(g.world, c.guard)!.name)} stopped you. Answer in ${Math.max(0, c.until - g.t)} s</b>` : g.knowsCode && !g.looted ? `<b class="code">Vault code ${g.world.vault.code.split('').join(' ')}</b>` : ''}</div>
-    <div class="cost" title="Same tokens priced at ${BASELINE.name}">This heist <b>${usd(meter.actual)}</b> on Fireworks<br>${usd(meter.baseline)} on ${BASELINE.name}${meter.calls.length ? ` · ${saved}% less` : ''}</div>`;
+    <div class="sleep ${calm <= 0.3 || g.chief.awake ? 'hot' : ''}"><div class="sleeplabel">${g.chief.awake ? 'THE CHIEF IS AWAKE' : calm > 0.6 ? 'Chief: fast asleep' : calm > 0.3 ? 'Chief: stirring' : 'Chief: about to wake'}</div><div class="sleepbar"><i style="width:${Math.round(calm * 100)}%"></i></div></div>
+    <div class="cost" title="Same tokens priced at ${BASELINE.name}"><b>${usd(meter.actual)}</b> on Fireworks${meter.calls.length ? ` · ${saved}% under ${BASELINE.name}` : ''}</div>`;
   if (html !== lastHud) { document.getElementById('hud')!.innerHTML = html; lastHud = html; }
+  const banner = c && c.stop && !c.answered ? `<b class="stop">${esc(E.getGuard(g.world, c.guard)!.name)} stopped you. Answer in ${Math.max(0, c.until - g.t)} s</b>` : g.knowsCode && !g.looted ? `<span>VAULT CODE</span><b class="code">${g.world.vault.code.split('').join(' ')}</b>` : '';
+  const bn = document.getElementById('banner')!;
+  if (bn.innerHTML !== banner) { bn.innerHTML = banner; bn.classList.toggle('on', !!banner); }
   const obj = play.objectives();
   const next = obj.findIndex(o => !o.done);
   const cur = obj[next] ?? obj[obj.length - 1];
@@ -367,7 +527,14 @@ function renderTalk() {
   inp.placeholder = c ? (c.stop && !c.answered ? 'He wants an answer. Type it and press Enter' : `Say something to ${gu!.name}`) : '';
   (document.getElementById('go') as HTMLButtonElement).disabled = !c || play.busy;
   (document.getElementById('leave') as HTMLButtonElement).disabled = !c || (c.stop && !c.answered);
-  document.getElementById('notice')!.innerHTML = `${play.notice ? esc(play.notice) : ''}${err ? ` <span class="err">${esc(err)}</span>` : ''}`;
+  const tt = `${play.notice ? esc(play.notice) : ''}${err ? ` <span class="err">${esc(err)}</span>` : ''}`;
+  if (tt !== toastText) {
+    toastText = tt;
+    const el = document.getElementById('toast')!;
+    el.innerHTML = tt; el.classList.toggle('on', !!tt);
+    clearTimeout(toastTimer);
+    if (tt) toastTimer = window.setTimeout(() => el.classList.remove('on'), 6000);
+  }
 }
 
 function drawPortrait(look: Look | null) {
@@ -425,8 +592,9 @@ function renderOverlay() {
 
 const KEYMAP: Record<string, string> = { a: 'left', arrowleft: 'left', d: 'right', arrowright: 'right' };
 window.addEventListener('keydown', e => {
-  if (!play) return;
+  if (!play) { if (demo) frontKey(e); return; }
   const k = e.key.toLowerCase();
+  if (k === 'l' && overlay === 'none') { toggleWalkie(); e.preventDefault(); return; }
   if (overlay === 'keypad') {
     if (/^[0-9]$/.test(k)) pressKey(k); else if (k === 'enter') pressKey('OK'); else if (k === 'backspace') { keypad = keypad.slice(0, -1); renderOverlay(); } else if (k === 'escape') { overlay = 'none'; keypad = ''; renderAll(); }
     e.preventDefault(); return;
@@ -474,10 +642,10 @@ function end() {
     <div class="meta">${models || 'No model calls.'}</div>
     <div class="row"><button class="cta" id="again">Play again</button></div>
   </div></div>`;
-  document.getElementById('again')!.onclick = () => { play = null; briefing(); };
+  document.getElementById('again')!.onclick = () => { play = null; front(); };
 }
 
-briefing();
+front();
 
 // Dev only: lets the headless playtest read state. Stripped from production builds.
-if (import.meta.env.DEV) (window as any).__chief = { get play() { return play; }, get g() { return play?.g; }, get scene() { return scene; } };
+if (import.meta.env.DEV) (window as any).__chief = { get play() { return play; }, get g() { return play?.g; }, get scene() { return scene; }, get demo() { return demo; } };

@@ -682,7 +682,7 @@ export class Scene implements SceneAPI {
     this.W = W; this.H = H; this.dpr = dpr;
     this.canvas.width = Math.round(W * dpr); this.canvas.height = Math.round(H * dpr);
     this.sky = null; this.vignette = null;
-    const want = Math.min(1.7, this.normalScale() * dpr * 1.05);
+    const want = Math.min(2.2, Math.max(this.normalScale(), this.H / (2.2 * FH)) * dpr * 1.05);
     if (!this.base || Math.abs(want - this.res) / this.res > 0.2) this.dirty = true;
     this.camReady = false;
   }
@@ -692,11 +692,15 @@ export class Scene implements SceneAPI {
   private normalScale() { return clamp(Math.min(this.W / 1580, this.H / 430), 0.35, 2); }
 
   private camTarget(v: ViewState): Cam {
+    if (v.camera) {
+      const s = this.H / (v.camera.span * FH);
+      return { x: v.camera.x * RW, y: floorY(v.camera.floor) - INNER / 2 - 18, s };
+    }
     if (v.overview) {
       const s = Math.min(this.W / 2150, this.H / 1060);
-      return { x: BW / 2 - 60 / s * 0, y: (Y0 + 40 + 790) / 2, s };
+      return { x: BW / 2, y: (Y0 + 40 + 790) / 2, s };
     }
-    const s = this.normalScale();
+    const s = v.span ? Math.max(this.H / (v.span * FH), Math.min(this.W / 1580, this.H / 430)) : this.normalScale();
     const focus = v.actors.find(a => a.id === v.focus) ?? v.actors.find(a => a.id === 'you');
     const f = focus?.floor ?? this.lastFocusFloor;
     this.lastFocusFloor = f;
@@ -717,7 +721,7 @@ export class Scene implements SceneAPI {
 
   private build() {
     this.dirty = false;
-    this.res = Math.min(1.7, this.normalScale() * this.dpr * 1.05);
+    this.res = Math.min(2.2, Math.max(this.normalScale(), this.H / (2.2 * FH)) * this.dpr * 1.05);
     const res = this.res;
     const w = Math.ceil((X1 - X0) * res), h = Math.ceil((Y1 - Y0) * res);
     const base = this.base ?? document.createElement('canvas');
@@ -922,7 +926,12 @@ export class Scene implements SceneAPI {
     this.hint(v);
     this.bubbles(v);
     ctx.drawImage(this.vignette!, 0, 0, W, H);
-    if (!v.overview) this.minimap(v);
+    if (!v.overview && !v.camera) this.minimap(v);
+    if (v.letterbox && v.letterbox > 0) {
+      const bh = Math.round(H * 0.11 * Math.min(1, v.letterbox));
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, bh); ctx.fillRect(0, H - bh, W, bh);
+    }
     this.hover();
   }
 
