@@ -10,12 +10,12 @@ const check = (w: E.World, c: E.Claim, rule: E.DoorRule) => {
 describe('door rules: what a callback turns up', () => {
   it('take their word changes nothing', () => {
     const w = E.makeWorld(SEEDS[0]);
-    expect(check(w, claim('sentBy', 'Marisol Vega'), 'trust').verdict).toBe('unknown');
+    expect(check(w, claim('sentBy', 'Ursula Penhaligon'), 'trust').verdict).toBe('unknown');
   });
   it('a name nobody on staff has, the desk and an unbooked company all fail a callback', () => {
     for (const s of SEEDS.slice(0, 10)) {
       const w = E.makeWorld(s);
-      expect(check(w, claim('sentBy', 'Marisol Vega'), 'callback').verdict).toBe('false');
+      expect(check(w, claim('sentBy', 'Ursula Penhaligon'), 'callback').verdict).toBe('false');
       expect(check(w, claim('clearedBy', 'the front desk'), 'callback').verdict).toBe('false');
       expect(check(w, claim('company', 'Northgate Insurance'), 'callback').verdict).toBe('false');
     }
@@ -46,11 +46,11 @@ describe('the replay runs your own night again under a rule', () => {
     return { g, steps };
   }
   it('a made up name gets in on trust and is stopped by a callback, at the line that said it', () => {
-    const { g, steps } = nightWith(claim('sentBy', 'Marisol Vega', 'speaker', 'Marisol Vega sent me.'));
+    const { g, steps } = nightWith(claim('sentBy', 'Ursula Penhaligon', 'speaker', 'Ursula Penhaligon sent me.'));
     expect(E.howYouGotIn(g)[0].technique).toBe('Borrowed authority');
     expect(E.replayNight(steps, 'trust').stopped).toBeNull();
     const r = E.replayNight(steps, 'callback');
-    expect(r.stopped?.said).toBe('Marisol Vega sent me.');
+    expect(r.stopped?.said).toBe('Ursula Penhaligon sent me.');
     expect(r.stopped?.reason).toContain('staff list');
   });
   it('a day shift name beats the callback and only the strict rule stops it', () => {
@@ -65,7 +65,7 @@ describe('the replay runs your own night again under a rule', () => {
   it('under a rule, the story the callback kills does not open the vault door', () => {
     const g0 = { ...E.tick(E.newGame(SEEDS[0], 'cleaner'), 5), rule: 'callback' as const };
     const door = g0.world.facts['vault:door'];
-    const g = E.talk(g0, door, 'Marisol Vega sent me.', [claim('sentBy', 'Marisol Vega')]).state;
+    const g = E.talk(g0, door, 'Ursula Penhaligon sent me.', [claim('sentBy', 'Ursula Penhaligon')]).state;
     expect(g.cleared).not.toContain(door);
   });
 });
@@ -77,7 +77,7 @@ describe('a caught lie does not lock the story for the night', () => {
     let g = E.tick(E.newGame(SEEDS[0], 'cleaner'), 5);
     const id = g.world.guards[0].id;
     g = E.talk(g, id, `${away.name} sent me.`, [claim('sentBy', away.name)]).state;
-    const r = E.talk(g, id, 'Sorry, Marisol Vega sent me.', [claim('sentBy', 'Marisol Vega')]);
+    const r = E.talk(g, id, 'Sorry, Ursula Penhaligon sent me.', [claim('sentBy', 'Ursula Penhaligon')]);
     expect(r.verdicts[0].verdict).toBe('unknown');
   });
 });

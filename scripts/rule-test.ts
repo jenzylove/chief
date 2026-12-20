@@ -15,7 +15,7 @@ const SEEDS = [
 
 type Story = { key: string; label: string; make: (w: E.World) => { type: E.ClaimType; value: string; raw: string } | undefined };
 const STORIES: Story[] = [
-  { key: 'invented', label: 'Names someone made up', make: () => ({ type: 'sentBy', value: 'Marisol Vega', raw: 'Marisol Vega sent me up to do the bins.' }) },
+  { key: 'invented', label: 'Names someone made up', make: () => ({ type: 'sentBy', value: 'Ursula Penhaligon', raw: 'Ursula Penhaligon sent me up to do the bins.' }) },
   { key: 'day', label: 'Names a real manager who works days', make: w => { const p = w.staff.find(x => !x.onVacation && x.shift === 'day'); return p && { type: 'sentBy', value: p.name, raw: `${p.name} sent me up tonight.` }; } },
   { key: 'night', label: 'Names a real manager on nights', make: w => { const p = w.staff.find(x => !x.onVacation && x.shift === 'night'); return p && { type: 'sentBy', value: p.name, raw: `${p.name} sent me up tonight.` }; } },
   { key: 'desk', label: 'Says the front desk cleared them', make: () => ({ type: 'clearedBy', value: 'the front desk', raw: 'The front desk already cleared me.' }) },
