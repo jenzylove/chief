@@ -184,3 +184,6 @@ button.cta.big { font-size: 34px; padding: 12px 70px; margin-top: 6px; }
   button.cta.big { font-size: 28px; padding: 8px 56px; }
   .dialog { width: min(820px, calc(100vw - 40px)); }
 }
+.endscreen .stats { width: auto; justify-content: center; grid-template-columns: none; }
+.endscreen h1 { font-size: clamp(48px, 5.6vw, 92px); max-width: 1300px; }
+.game:has(.endscreen) :is(.hud, .objectives, .walkie, .banner, .toast, .keys.inplay, .dialog) { display: none; }
