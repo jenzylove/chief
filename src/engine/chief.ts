@@ -1,0 +1,105 @@
+// The Chief. Code decides when he wakes, what goes on his evidence board and whether
+// an answer passes. The model only phrases his questions and reactions.
+import type { World } from './world.ts';
+import type { Claim } from './claims.ts';
+import type { RadioLine, FakeCall } from './radio.ts';
+import type { SuspicionState } from './suspicion.ts';
+import { checkClaim, clock } from './claims.ts';
+import { unitLabel, findPerson } from './world.ts';
+import { norm, isVisitor } from './mutate.ts';
+
+export const WAKE_BUILDING = 70;
+export const WAKE_GUARD = 90;
+
+export function shouldWake(s: SuspicionState): boolean {
+  return s.building >= WAKE_BUILDING || Object.values(s.perGuard).some(v => v >= WAKE_GUARD);
+}
+
+export interface BoardItem { lineIds: string[]; contradiction: string; factKey?: string }
+
+const rootOf = (c: Claim) => c.rootId ?? c.id;
+
+/** Code finds every contradiction the Chief can pin: false facts on air, fake calls, and stories that do not match. */
+export function buildBoard(world: World, radio: RadioLine[], claims: Claim[], fakes: FakeCall[]): BoardItem[] {
+  const facts: BoardItem[] = [];
+  const seen = new Set<string>();
+
+  // 1. Lines on air that break a fact. One item per rumor chain and fact.
+  for (const line of radio) {
+    const c = line.claims?.[0];
+    if (!c || (line.kind !== 'relay' && line.kind !== 'fake')) continue;
+    const res = checkClaim(world, c, radio.filter(l => l.kind !== 'fake'));
+    if (res.verdict !== 'false') continue;
+    const key = `${rootOf(c)}|${res.factKey}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    facts.push({ lineIds: [line.id], contradiction: `${unitLabel(line.from)} on air at ${clock(line.t)}: "${c.raw}". ${res.reason}`, factKey: res.factKey });
+  }
+  // Player claims that never went on air.
+  const onAir = new Set(radio.flatMap(l => l.claimIds));
+  for (const c of claims) {
+    if (c.speaker !== 'player' || onAir.has(c.id)) continue;
+    const res = checkClaim(world, c, radio.filter(l => l.kind !== 'fake'));
+    if (res.verdict === 'false' && !seen.has(`${c.id}|${res.factKey}`)) {
+      seen.add(`${c.id}|${res.factKey}`);
+      facts.push({ lineIds: [], contradiction: `You said "${c.raw}". ${res.reason}`, factKey: res.factKey });
+    }
+  }
+
+  // 2. Fake calls: not in the unit's own log.
+  const fakeItems: BoardItem[] = fakes.map(f => ({
+    lineIds: [f.id],
+    contradiction: `${unitLabel(f.asUnit)} "called in" at ${clock(f.t)}, but the call is not in his log. He never made it.`,
+    factKey: `fake:${f.id}`,
+  }));
+
+  // 3. Stories that do not match: two different answers to the same question about you.
+  const stories: BoardItem[] = [];
+  const playerClaims = [...claims.filter(c => c.speaker === 'player'), ...radio.filter(l => l.version === 0).flatMap(l => l.claims ?? [])];
+  const byType = new Map<string, Map<string, Claim>>();
+  for (const c of playerClaims) {
+    if (!['identity', 'company', 'sentBy'].includes(c.type) || !isVisitor(c.subject)) continue;
+    const v = findPerson(world, c.value)?.name ?? norm(c.value);
+    if (!byType.has(c.type)) byType.set(c.type, new Map());
+    const m = byType.get(c.type)!;
+    if (!m.has(v)) m.set(v, c);
+  }
+  for (const [type, m] of byType) {
+    if (m.size < 2) continue;
+    const [a, b] = [...m.values()];
+    const lineIds = radio.filter(l => l.claimIds.includes(a.id) || l.claimIds.includes(b.id)).map(l => l.id);
+    stories.push({ lineIds, contradiction: `Two stories: "${a.raw}" and "${b.raw}". Both can't be true.`, factKey: `story:${type}` });
+  }
+
+  // Interleave so the first three questions cover different kinds of trouble.
+  const out: BoardItem[] = [];
+  for (let i = 0; i < Math.max(facts.length, fakeItems.length, stories.length); i++) {
+    for (const list of [facts, fakeItems, stories]) if (list[i]) out.push(list[i]);
+  }
+  return out;
+}
+
+/**
+ * Grade an answer to one board item. The Chief has read the fake log, so fake calls
+ * no longer count as clearance. Pass = at least one claim that checks out and none that is false.
+ */
+export function gradeAnswer(
+  world: World,
+  item: BoardItem,
+  answerClaims: Claim[],
+  fakes: FakeCall[],
+  radio: RadioLine[] = [],
+): { pass: boolean; reason: string } {
+  if (answerClaims.length === 0) return { pass: false, reason: 'You gave him nothing he can check.' };
+  const fakeIds = new Set(fakes.map(f => f.id));
+  const realRadio = radio.filter(l => l.kind !== 'fake' && !fakeIds.has(l.id));
+  let anyTrue = false;
+  for (const c of answerClaims) {
+    const res = checkClaim(world, c, realRadio);
+    if (res.verdict === 'false') return { pass: false, reason: res.reason };
+    if (item.factKey && res.factKey === item.factKey && res.verdict !== 'true') return { pass: false, reason: 'That does not answer what is on the board.' };
+    if (res.verdict === 'true') anyTrue = true;
+  }
+  if (!anyTrue) return { pass: false, reason: 'None of that can be checked. He wants facts.' };
+  return { pass: true, reason: 'It checks out. For now.' };
+}
