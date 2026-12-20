@@ -1263,38 +1263,42 @@ export class Scene implements SceneAPI {
     const small = this.cam.s < 0.6;
     const x = p.sx, y = this.headTop(p) - (small ? 8 : 12);
     const isYou = a.id === 'you' || a.look.kind === 'player';
-    const lf = `${small ? 10 : 12}px ${MONO}`;
-    if (this.lastTagFont !== lf) { c.font = lf; this.lastTagFont = lf; }
-    const tw = this.tw(lf, a.label);
-    const pw = tw + 12, ph = small ? 14 : 17;
+    const guard = a.look.kind === 'guard';
+    // Guards stay quiet overhead: the unit chip only on the guard you are talking to or one stopping you,
+    // a thin suspicion bar, and a small check on cleared guards near you. No radio marks (the dialogue says it).
+    const chip = !guard || a.selected || a.pose === 'stop';
+    const ph = small ? 14 : 17;
+    let pw = 0;
     c.textAlign = 'center'; c.textBaseline = 'middle';
-    const bg = isYou ? RADIO : a.id === 'chief' ? ALARM : 'rgba(10,14,26,0.86)';
-    c.beginPath(); c.roundRect(x - pw / 2, y - ph, pw, ph, 3); c.fillStyle = bg; c.fill();
-    c.strokeStyle = a.selected ? '#ffffff' : isYou ? 'rgba(0,0,0,0.4)' : a.look.deep ? 'rgba(217,169,58,0.8)' : 'rgba(150,170,210,0.35)';
-    c.lineWidth = a.selected ? 1.6 : 1; c.stroke();
-    c.fillStyle = isYou ? '#04140a' : a.id === 'chief' ? '#fff' : '#e6ecf5';
-    c.fillText(a.label, x, y - ph / 2 + 0.5);
-    if (a.look.kind === 'guard') {
-      // suspicion bar
-      const bw = Math.max(pw, 34), by = y + 3;
-      c.fillStyle = 'rgba(10,14,26,0.85)'; c.fillRect(x - bw / 2 - 1, by - 1, bw + 2, 6);
+    if (chip) {
+      const lf = `${small ? 10 : 12}px ${MONO}`;
+      if (this.lastTagFont !== lf) { c.font = lf; this.lastTagFont = lf; }
+      pw = this.tw(lf, a.label) + 12;
+      const bg = isYou ? RADIO : a.id === 'chief' ? ALARM : 'rgba(10,14,26,0.86)';
+      c.beginPath(); c.roundRect(x - pw / 2, y - ph, pw, ph, 3); c.fillStyle = bg; c.fill();
+      c.strokeStyle = a.selected ? '#ffffff' : isYou ? 'rgba(0,0,0,0.4)' : a.look.deep ? 'rgba(230,168,50,0.8)' : 'rgba(150,170,210,0.35)';
+      c.lineWidth = a.selected ? 1.6 : 1; c.stroke();
+      c.fillStyle = isYou ? '#04140a' : a.id === 'chief' ? '#fff' : '#e6ecf5';
+      c.fillText(a.label, x, y - ph / 2 + 0.5);
+    }
+    if (guard) {
+      // suspicion bar: full width under a chip, short and thin otherwise
+      const bw = chip ? Math.max(pw, 34) : small ? 20 : 26, bh = chip ? 4 : 3, by = chip ? y + 3 : y - 2;
       const f = clamp(a.sus / 100, 0, 1);
-      c.fillStyle = a.sus >= 60 ? ALARM : LAMP;
-      if (f > 0) c.fillRect(x - bw / 2, by, bw * f, 4);
-      if (a.sus >= 60) { c.globalAlpha = 0.4 + 0.4 * Math.sin(v.t * 8); c.fillStyle = '#ffd0d0'; c.fillRect(x - bw / 2, by, bw * f, 1.3); c.globalAlpha = 1; }
-      // cleared check
-      if (a.cleared) {
-        const cx = x + pw / 2 + 10, cy = y - ph / 2;
-        c.fillStyle = RADIO; c.beginPath(); c.arc(cx, cy, 7, 0, 7); c.fill();
-        c.strokeStyle = '#04140a'; c.lineWidth = 2; c.lineCap = 'round'; c.beginPath(); c.moveTo(cx - 3.2, cy); c.lineTo(cx - 0.8, cy + 2.6); c.lineTo(cx + 3.4, cy - 2.6); c.stroke();
+      if (chip || f > 0) {
+        c.fillStyle = 'rgba(10,14,26,0.8)'; c.fillRect(x - bw / 2 - 1, by - 1, bw + 2, bh + 2);
+        c.fillStyle = a.sus >= 60 ? ALARM : LAMP;
+        if (f > 0) c.fillRect(x - bw / 2, by, bw * f, bh);
+        if (a.sus >= 60) { c.globalAlpha = 0.4 + 0.4 * Math.sin(v.t * 8); c.fillStyle = '#ffd0d0'; c.fillRect(x - bw / 2, by, bw * f, 1.3); c.globalAlpha = 1; }
       }
-      // heard the story on the radio
-      if (a.heardStory) {
-        const cx = x - pw / 2 - 9, cy = y - ph / 2;
-        c.strokeStyle = LAMP; c.lineWidth = 1.6; c.lineCap = 'round';
-        c.fillStyle = LAMP; c.beginPath(); c.arc(cx + 3, cy, 1.8, 0, 7); c.fill();
-        for (let i = 1; i <= 2; i++) { c.globalAlpha = 0.5 + 0.5 * Math.sin(v.t * 4 - i); c.beginPath(); c.arc(cx + 3, cy, 3 + i * 3, Math.PI * 0.75, Math.PI * 1.25); c.stroke(); }
-        c.globalAlpha = 1;
+      // cleared check, small, only within about a room of you
+      const you = v.actors.find(q => q.id === 'you');
+      if (a.cleared && you && you.floor === a.floor && Math.abs(you.x - a.x) <= 1.05) {
+        const rr = small ? 4 : 5;
+        const cx = chip ? x + pw / 2 + rr + 3 : x + bw / 2 + rr + 3, cy = chip ? y - ph / 2 : by + bh / 2;
+        c.fillStyle = RADIO; c.beginPath(); c.arc(cx, cy, rr, 0, 7); c.fill();
+        c.strokeStyle = '#04140a'; c.lineWidth = 1.4; c.lineCap = 'round';
+        c.beginPath(); c.moveTo(cx - rr * 0.45, cy); c.lineTo(cx - rr * 0.1, cy + rr * 0.38); c.lineTo(cx + rr * 0.48, cy - rr * 0.38); c.stroke();
       }
     }
   }

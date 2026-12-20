@@ -1,4 +1,6 @@
 // Procedural WebAudio sound effects for the game. No audio files or dependencies.
+const SFX_VOLUME = 0.5;
+
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -15,7 +17,7 @@ export class GameAudio {
     if (!this.ctx) {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 0.6;
+      this.master.gain.value = this.muted ? 0 : SFX_VOLUME;
       this.master.connect(this.ctx.destination);
     }
     return this.ctx;
@@ -31,7 +33,7 @@ export class GameAudio {
     this.muted = m;
     const ctx = this.ensure();
     if (ctx && this.master) {
-      this.master.gain.setTargetAtTime(m ? 0 : 0.6, ctx.currentTime, 0.02);
+      this.master.gain.setTargetAtTime(m ? 0 : SFX_VOLUME, ctx.currentTime, 0.02);
     }
   }
 
@@ -47,37 +49,67 @@ export class GameAudio {
     return this.noise;
   }
 
-  // Short band-passed noise burst with a click, ~0.25s.
+  // Walkie-talkie key-up: click, a burst of band-limited hiss through a gritty little speaker,
+  // and a short roger beep on release.
   squelch(): void {
     const ctx = this.ensure();
     if (!ctx || !this.master) return;
     const t = ctx.currentTime;
 
+    const shaper = ctx.createWaveShaper();
+    const curve = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { const x = i / 127.5 - 1; curve[i] = Math.tanh(x * 3) * 0.8; }
+    shaper.curve = curve;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 500;
+    const lp = ctx.createBiquadFilter();
+    lp.type = "lowpass";
+    lp.frequency.value = 3200;
+    const out = ctx.createGain();
+    out.gain.value = 0.5;
+    shaper.connect(hp).connect(lp).connect(out).connect(this.master);
+
+    // Key click.
+    const click = ctx.createBufferSource();
+    click.buffer = this.noiseBuffer(ctx);
+    const cg = ctx.createGain();
+    cg.gain.setValueAtTime(0.5, t);
+    cg.gain.setTargetAtTime(0, t + 0.001, 0.004);
+    click.connect(cg).connect(shaper);
+    click.start(t, 0.3);
+    click.stop(t + 0.03);
+
+    // Squelch hiss: opens, flutters, cuts.
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer(ctx);
     const bp = ctx.createBiquadFilter();
     bp.type = "bandpass";
-    bp.frequency.value = 1800;
-    bp.Q.value = 1.2;
+    bp.frequency.value = 1900;
+    bp.Q.value = 0.9;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.25, t + 0.01);
-    g.gain.exponentialRampToValueAtTime(0.15, t + 0.15);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
-    src.connect(bp).connect(g).connect(this.master);
-    src.start(t);
-    src.stop(t + 0.27);
+    g.gain.setValueAtTime(0, t + 0.01);
+    g.gain.linearRampToValueAtTime(0.3, t + 0.02);
+    g.gain.setValueAtTime(0.22, t + 0.09);
+    g.gain.setValueAtTime(0.3, t + 0.12);
+    g.gain.linearRampToValueAtTime(0.18, t + 0.2);
+    g.gain.linearRampToValueAtTime(0, t + 0.22);
+    src.connect(bp).connect(g).connect(shaper);
+    src.start(t + 0.01, Math.random() * 0.5);
+    src.stop(t + 0.24);
 
-    // Quick click at the start.
-    const click = ctx.createOscillator();
-    const cg = ctx.createGain();
-    click.type = "square";
-    click.frequency.setValueAtTime(1200, t);
-    cg.gain.setValueAtTime(0.08, t);
-    cg.gain.exponentialRampToValueAtTime(0.0001, t + 0.02);
-    click.connect(cg).connect(this.master);
-    click.start(t);
-    click.stop(t + 0.03);
+    // Roger beep.
+    const beep = ctx.createOscillator();
+    beep.type = "square";
+    beep.frequency.value = 1250;
+    const bg = ctx.createGain();
+    bg.gain.setValueAtTime(0, t + 0.23);
+    bg.gain.linearRampToValueAtTime(0.06, t + 0.235);
+    bg.gain.setValueAtTime(0.06, t + 0.29);
+    bg.gain.linearRampToValueAtTime(0, t + 0.295);
+    beep.connect(bg).connect(shaper);
+    beep.start(t + 0.22);
+    beep.stop(t + 0.31);
   }
 
   // Very quiet looping radio static.
@@ -106,25 +138,42 @@ export class GameAudio {
     }
   }
 
-  // Soft, filtered thump for footsteps.
+  // Soft shoe on carpet tile: a muffled heel thump and a faint scuff.
   footstep(): void {
     const ctx = this.ensure();
     if (!ctx || !this.master) return;
     const t = ctx.currentTime;
+    const v = 0.85 + Math.random() * 0.3;
 
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer(ctx);
-    src.playbackRate.value = 0.8;
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = 380;
+    lp.frequency.value = 700 + Math.random() * 200;
+    const hp = ctx.createBiquadFilter();
+    hp.type = "highpass";
+    hp.frequency.value = 90;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.12, t + 0.008);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
-    src.connect(lp).connect(g).connect(this.master);
-    src.start(t);
-    src.stop(t + 0.14);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(0.22 * v, t + 0.004);
+    g.gain.setTargetAtTime(0, t + 0.006, 0.018);
+    src.connect(lp).connect(hp).connect(g).connect(this.master);
+    src.start(t, Math.random() * 0.8);
+    src.stop(t + 0.12);
+
+    const scuff = ctx.createBufferSource();
+    scuff.buffer = this.noiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 2400;
+    bp.Q.value = 0.8;
+    const sg = ctx.createGain();
+    sg.gain.setValueAtTime(0, t + 0.03);
+    sg.gain.linearRampToValueAtTime(0.015 * v, t + 0.05);
+    sg.gain.linearRampToValueAtTime(0, t + 0.11);
+    scuff.connect(bp).connect(sg).connect(this.master);
+    scuff.start(t + 0.03, Math.random() * 0.8);
+    scuff.stop(t + 0.12);
   }
 
   // Soft low snore; intensity 0..1 changes pitch and volume.
@@ -165,81 +214,96 @@ export class GameAudio {
     lfo.stop(t + dur + 0.02);
   }
 
-  // Two-tone alarm for ~2s.
+  // Office alarm panel: four electronic beeps, two tones stacked, about 1.3s.
   alarm(): void {
     const ctx = this.ensure();
     if (!ctx || !this.master) return;
     const t = ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    osc.type = "square";
     const lp = ctx.createBiquadFilter();
     lp.type = "lowpass";
-    lp.frequency.value = 1800;
+    lp.frequency.value = 3500;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(0.06, t + 0.02);
-
-    // Alternate between two tones every 0.25s.
-    const step = 0.25;
-    for (let i = 0; i * step < 2; i++) {
-      osc.frequency.setValueAtTime(i % 2 === 0 ? 660 : 880, t + i * step);
+    g.gain.value = 0;
+    lp.connect(g).connect(this.master);
+    for (const [f, type, a] of [[960, "square", 0.6], [1920, "sine", 0.4]] as const) {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.value = f;
+      const og = ctx.createGain();
+      og.gain.value = a;
+      o.connect(og).connect(lp);
+      o.start(t);
+      o.stop(t + 1.35);
     }
-    g.gain.setValueAtTime(0.06, t + 1.95);
-    g.gain.linearRampToValueAtTime(0.0001, t + 2.0);
-
-    osc.connect(lp).connect(g).connect(this.master);
-    osc.start(t);
-    osc.stop(t + 2.02);
+    for (let i = 0; i < 4; i++) {
+      const s = t + i * 0.32;
+      g.gain.setValueAtTime(0, s);
+      g.gain.linearRampToValueAtTime(0.045, s + 0.008);
+      g.gain.setValueAtTime(0.045, s + 0.18);
+      g.gain.linearRampToValueAtTime(0, s + 0.19);
+    }
   }
 
-  // Low dramatic hit for when the Chief wakes.
+  // Short tense hit: a tight tom-like body under a choked metallic crack.
   stinger(): void {
     const ctx = this.ensure();
     if (!ctx || !this.master) return;
     const t = ctx.currentTime;
 
-    // Low sine sweep + noise swell.
     const osc = ctx.createOscillator();
     osc.type = "sine";
-    osc.frequency.setValueAtTime(110, t);
-    osc.frequency.exponentialRampToValueAtTime(40, t + 0.9);
+    osc.frequency.setValueAtTime(190, t);
+    osc.frequency.exponentialRampToValueAtTime(95, t + 0.18);
     const og = ctx.createGain();
-    og.gain.setValueAtTime(0.0001, t);
-    og.gain.exponentialRampToValueAtTime(0.28, t + 0.015);
-    og.gain.exponentialRampToValueAtTime(0.0001, t + 1.1);
+    og.gain.setValueAtTime(0, t);
+    og.gain.linearRampToValueAtTime(0.22, t + 0.004);
+    og.gain.setTargetAtTime(0, t + 0.01, 0.09);
     osc.connect(og).connect(this.master);
     osc.start(t);
-    osc.stop(t + 1.15);
+    osc.stop(t + 0.5);
 
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuffer(ctx);
-    const lp = ctx.createBiquadFilter();
-    lp.type = "lowpass";
-    lp.frequency.setValueAtTime(900, t);
-    lp.frequency.exponentialRampToValueAtTime(120, t + 0.6);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 3200;
+    bp.Q.value = 1.4;
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.12, t);
-    ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
-    src.connect(lp).connect(ng).connect(this.master);
-    src.start(t);
-    src.stop(t + 0.65);
+    ng.gain.setValueAtTime(0.16, t);
+    ng.gain.setTargetAtTime(0, t + 0.002, 0.03);
+    src.connect(bp).connect(ng).connect(this.master);
+    src.start(t, 0.1);
+    src.stop(t + 0.2);
   }
 
-  // Tiny click for buttons.
+  // Tiny click for buttons: a short tick with a soft woody body.
   uiTick(): void {
     const ctx = this.ensure();
     if (!ctx || !this.master) return;
     const t = ctx.currentTime;
 
-    const osc = ctx.createOscillator();
-    osc.type = "triangle";
-    osc.frequency.setValueAtTime(1400, t);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    bp.frequency.value = 3800;
+    bp.Q.value = 2;
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.07, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.04);
-    osc.connect(g).connect(this.master);
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.setTargetAtTime(0, t + 0.001, 0.004);
+    src.connect(bp).connect(g).connect(this.master);
+    src.start(t, Math.random() * 0.5);
+    src.stop(t + 0.03);
+
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.value = 1100;
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0.04, t);
+    og.gain.setTargetAtTime(0, t + 0.001, 0.008);
+    osc.connect(og).connect(this.master);
     osc.start(t);
-    osc.stop(t + 0.05);
+    osc.stop(t + 0.04);
   }
 }

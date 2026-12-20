@@ -16,13 +16,16 @@ export interface Look {
   skin: string;          // skin tone colour
   hair: string;          // hair colour (shows under the cap or on bare heads)
   body: string;          // main outfit colour
-  trim: string;          // secondary colour: badge, stripe, apron, lanyard
-  cap: 'guard' | 'gold' | 'beanie' | 'hardhat' | 'none';
+  trim: string;          // secondary colour: tie, stripe, apron, lanyard
+  cap: 'beanie' | 'ball' | 'hardhat' | 'none';
   build: number;         // 0 slim to 1 heavy
   height: number;        // 0.92 to 1.08 multiplier
   cover?: Cover;         // player only: cleaner carries a cart, tech a toolbox, new hire a lanyard and folder
-  deep?: boolean;        // guards with a full persona: gold cap, a visible signature item
+  deep?: boolean;        // guards with a full persona: shift supervisor (light grey suit, amber lanyard), a visible signature item
   woman?: boolean;       // guards: drawn as a woman (hair tied back, softer face, fitted jacket)
+  outfit?: 'blazer' | 'polo' | 'fleece';  // guards: private security uniform variant
+  hairdo?: number;       // guards: hairstyle index (men 0 to 4, women 0 to 2)
+  beard?: boolean;       // guards: short beard
   item?: string;         // deep guards: their signature item in words (draw something simple that fits, or skip)
 }
 
@@ -38,8 +41,8 @@ export interface ActorView {
   label: string;         // short label over the head: "7" for Unit 7, "YOU"
   name: string;          // full display name for hover: "Unit 7, Big Ray"
   sus: number;           // 0 to 100, this guard's suspicion of the player
-  cleared: boolean;      // he has cleared the player: draw a green check
-  heardStory: boolean;   // the player's story has reached him on the radio: draw a small radio wave mark
+  cleared: boolean;      // he has cleared the player: small green check when he is near the player
+  heardStory: boolean;   // the player's story has reached him on the radio (not drawn overhead; the dialogue says it)
   sharp: boolean;        // last turn was escalated to the sharp model: purple glow
   selected: boolean;     // the player is talking to him
   torch: boolean;        // he is shining a torch (wary, or in a staff only room)

@@ -83,7 +83,35 @@ function trails(t: number): TrailView[] {
   return out;
 }
 
-if (flag('select') || flag('poses')) {
+if (flag('lineup')) {
+  // guards side by side at game size (or ?small=1 for overview size), a talk pair and a stop
+  const canvas = document.getElementById('scene') as HTMLCanvasElement;
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const W = innerWidth, H = innerHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  const c = canvas.getContext('2d')!;
+  const hz = flag('small') ? 80 : 150, big = flag('small') ? 150 : 260;
+  const gs = g.world.guards;
+  const women = gs.filter(x => x.woman), men = gs.filter(x => !x.woman && !x.deep), deep = gs.filter(x => x.deep);
+  const row1 = [men[0], women[0], men[1], deep[0], men[2], women[1], men[3], men[4], women[2] ?? men[5], men[6], deep[1], men[7]].filter(Boolean);
+  const row2 = [women[0], men[1], women[1], deep[0], men[3]].filter(Boolean);
+  const loop = (ms: number) => {
+    const t = frozen ?? ms / 1000;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.fillStyle = '#1b2233'; c.fillRect(0, 0, W, H);
+    c.fillStyle = '#121722'; c.fillRect(0, H * 0.36, W, 4); c.fillRect(0, H * 0.92, W, 4);
+    const y1 = H * 0.36, gap = (W - 60) / row1.length;
+    row1.forEach((gu, i) => drawCharacter(c, 30 + gap * (i + 0.5), y1, hz, guardLook(gu), 'idle', t + i * 0.37, i % 3 === 2 ? -1 : 1));
+    // close row: two women, a supervisor, a guard talking to the player, a guard stopping someone
+    const y2 = H * 0.92, gap2 = (W - 60) / (row2.length + 2.4);
+    row2.forEach((gu, i) => drawCharacter(c, 30 + gap2 * (i + 0.5), y2, big, guardLook(gu), i === 2 ? 'stop' : 'idle', t + i * 0.5, 1));
+    const px = 30 + gap2 * (row2.length + 0.4);
+    drawCharacter(c, px, y2, big, guardLook(men[5] ?? men[0]), 'talk', t, 1);
+    drawCharacter(c, px + big * 0.62, y2, big, playerLook('newhire', '#8a5434', '#1b1512'), 'talk', t + 0.9, -1);
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+} else if (flag('select') || flag('poses')) {
   const wrap = document.getElementById('select')!;
   (document.getElementById('scene') as HTMLCanvasElement).style.display = 'none';
   wrap.style.display = 'flex';
