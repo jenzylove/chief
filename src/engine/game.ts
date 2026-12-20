@@ -453,9 +453,11 @@ export function moveTo(g: GameState, roomId: string): { state: GameState; notice
     s.sus = applyEvent(s.sus, { kind: 'seenRestricted', guard: id }, s.world);
   }
 
-  if (roomId === VAULT_ROOM && here.length) {
+  // Only the door guard holds the door. Others in the room just see you.
+  const door = roomId === VAULT_ROOM ? here.find(x => x.id === s.world.facts['vault:door']) : undefined;
+  if (door) {
     checkWake(s);
-    return { state: s, noticedBy, blocked: true, reason: `${here[0].name} is on the vault door and won't let you in yet.` };
+    return { state: s, noticedBy, blocked: true, reason: `${door.name} is on the vault door. Talk him into clearing you, or get someone he trusts to vouch.` };
   }
   s.playerRoom = roomId;
   let reason = noticedBy.length ? `${andList(noticedBy.map(id => guardName(s.world, id)))} saw you.` : '';

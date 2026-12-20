@@ -456,9 +456,10 @@ export class Play {
       if (r.blocked) {
         y.x = dir > 0 ? to.x - 0.06 : from.x + 0.06; y.route = []; y.moving = false;
         this.notice = r.reason;
-        const blocker = E.guardsInRoom(this.g, to.id).find(x => !this.g.cleared.includes(x.id));
+        const blocker = E.guardsInRoom(this.g, to.id).find(x => x.id === this.doorGuard() && !this.g.cleared.includes(x.id));
         this.g = r.state;
-        if (blocker && !this.convo && !this.quiet(blocker.id)) this.openConvo(blocker.id, true, 'Vault is closed tonight. Who cleared you to be up here?');
+        // He always faces you at the door, so the way is never shut without a word.
+        if (blocker && !this.convo) this.openConvo(blocker.id, true, 'Vault is closed tonight. Who cleared you to be up here?');
         this.onEvent('blocked');
         return;
       }
